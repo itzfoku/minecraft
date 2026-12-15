@@ -1,0 +1,30 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://world.gd" id="1_tlwt5"]
+[ext_resource type="PackedScene" path="res://player.tscn" id="2_aqk2v"]
+[ext_resource type="Script" path="res://player.gd" id="3_036b0"]
+
+[sub_resource type="PhysicalSkyMaterial" id="PhysicalSkyMaterial_dwbse"]
+
+[sub_resource type="Sky" id="Sky_pkg7o"]
+sky_material = SubResource("PhysicalSkyMaterial_dwbse")
+
+[sub_resource type="Environment" id="Environment_gbfbk"]
+background_mode = 2
+sky = SubResource("Sky_pkg7o")
+
+[node name="World" type="Node3D" unique_id=367677024]
+script = ExtResource("1_tlwt5")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=563873379]
+transform = Transform3D(0.70710677, -0.49999997, 0.49999997, 0, 0.70710677, 0.70710677, -0.70710677, -0.49999997, 0.49999997, 0, 0, 0)
+shadow_enabled = true
+directional_shadow_mode = 0
+directional_shadow_max_distance = 60.0
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=937324474]
+environment = SubResource("Environment_gbfbk")
+
+[node name="Player" type="CharacterBody3D" parent="." unique_id=688485574 instance=ExtResource("2_aqk2v")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 36, 0)
+script = ExtResource("3_036b0")
