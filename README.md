@@ -13,7 +13,7 @@ Open the pack with E or Tab. Left-click picks up, merges or swaps stacks. Right-
 
 Craft one log into four planks. Arrange four planks in a square to make a workbench. Place it and right-click for the larger grid. Logs retain ID 5, including previously saved blocks. New workbenches use ID 9. Inventory contents are still session-only.
 
-The explorer preview follows the pointer while the pack is open. Its glove and sleeve also appear in first-person view with the selected item. Drops now sample voxel terrain to land. Each chunk owns its boundary faces, so edits rebuild only the affected mesh.
+The blocky field-worker preview follows the pointer while the pack is open. Its olive sleeve, tan cuff and bare hand also appear in first-person view with the selected item. The compact parchment-colored pack uses square inset slots and a separate dark gameplay hotbar. Drops now sample voxel terrain to land. Each chunk owns its boundary faces, so edits rebuild only the affected mesh.
 
 ## First semester snapshot
 

@@ -1,16 +1,15 @@
 extends RefCounted
 
 # Local pixel coordinates. Each moving part is a single vertex-colored mesh.
-const PETROL := Color("246b73")
-const SEAM := Color("194853")
-const AMBER := Color("f7a743")
-const RUST := Color("be582e")
-const LEATHER := Color("603e34")
-const GLOVE := Color("382d32")
-const INK := Color("192735")
-const BRASS := Color("ffcf72")
-const SKIN := Color("cf875e")
-const HAIR := Color("482e2b")
+const CLOTH := Color("687b42")
+const SEAM := Color("465431")
+const COLLAR := Color("bca05d")
+const LEATHER := Color("624830")
+const BOOT := Color("33393a")
+const INK := Color("25302a")
+const SKIN := Color("cb916b")
+const SKIN_SHADE := Color("b87d58")
+const HAIR := Color("422e28")
 const CORNERS = [
 	[4,5,7,6], [1,0,2,3], [0,4,6,2], [5,1,3,7], [6,7,3,2], [0,1,5,4]
 ]
@@ -64,51 +63,58 @@ func build_portrait(viewport: SubViewport) -> void:
 	var figure := Node3D.new()
 	figure.name = "Explorer"
 	viewport.add_child(figure)
-	figure.rotation.y = -0.28
+	figure.rotation.y = -0.26
+	# Original field-worker outfit with olive fabric, tan cuffs and charcoal boots.
 	for side in [-1, 1]:
-		var leg := _part(figure, "LegL" if side < 0 else "LegR", Vector3(side * 2.25, 10, 0), [
-			[0,-3.5,0, 4,7,4, Color("36465a")], [0,-5,2, 3,2,0.5, INK],
-			[0,-8,0.4, 4.3,3.5,5, LEATHER], [0,-9.5,0.5, 4.4,1,5.2, INK],
-			[0,-7,3, 2.4,0.55,0.3, AMBER]
+		var leg := _part(figure, "LegL" if side < 0 else "LegR", Vector3(side * 2.25, 11, 0), [
+			[0,-4,0, 4.25,8,4.6, Color("555b58")],
+			[0,-5,2.32, 2.6,3.5,0.12, Color("626b62")],
+			[0,-9,0.25, 4.25,4,5.1, BOOT],
+			[0,-10.2,0.43, 4.25,0.8,5.4, Color("262b2a")]
 		])
-		leg.rotation.x = side * 0.09
+		leg.rotation.x = side * 0.05
 	torso = Node3D.new()
 	torso.name = "Torso"
 	figure.add_child(torso)
-	_part(torso, "Jacket", Vector3.ZERO, [
-		[0,15,0, 8.5,10,5, PETROL], [0,16,-3.5, 9.4,9,3.6, LEATHER],
-		[0,16,2.6, 0.55,8,0.4, SEAM], [0,11,0, 9,1.5,5.5, GLOVE],
-		[0,11,2.9, 2,1.4,0.5, BRASS], [-2.8,15.3,2.6, 1.2,8,0.5, LEATHER],
-		[2.8,15.3,2.6, 1.2,8,0.5, LEATHER], [2.8,14,3, 1.5,1,0.4, BRASS],
-		[0,19.8,0, 9.3,2.7,6.6, RUST], [0,20.6,0, 9.5,1.5,6.9, AMBER],
-		[-2.3,17.8,3.2, 2.3,4.4,0.8, AMBER], [-2.3,16.5,3.7, 2.3,0.65,0.3, RUST]
+	_part(torso, "Shirt", Vector3.ZERO, [
+		[0,16.25,0, 9.1,10.5,5, CLOTH],
+		[0,13.3,2.51, 0.55,4.4,0.08, SEAM],
+		[0,20.4,2.53, 5.2,1.6,0.12, COLLAR],
+		[0,11.5,0, 9.2,1.2,5.08, LEATHER],
+		[0,11.5,2.62, 1.6,1.25,0.25, COLLAR],
+		[-2.6,17.6,2.55, 2.6,2.8,0.15, SEAM],
+		[-2.6,18.9,2.67, 2.6,0.6,0.12, COLLAR],
+		[3.25,15,2.53, 1.1,5.5,0.08, Color("758a50")]
 	])
 	for side in [-1, 1]:
-		var arm := _part(torso, "ArmL" if side < 0 else "ArmR", Vector3(side * 6.1, 19.5, 0), [
-			[0,-3,0, 3.6,7.4,4, PETROL], [0,-5.5,0, 3.8,1.1,4.2, SEAM],
-			[0,-6.5,0, 3.9,1,4.3, AMBER], [0,-8.6,0, 3.6,3.4,4, GLOVE],
-			[0,-8.5,2, 2.6,1.8,0.4, LEATHER], [0,-8,2.3, 1.5,0.45,0.3, BRASS]
+		var arm := _part(torso, "ArmL" if side < 0 else "ArmR", Vector3(side * 6.5, 20.25, 0), [
+			[0,-2.6,0, 3.75,5.2,4, CLOTH],
+			[0,-5.12,0, 3.82,1.1,4.1, COLLAR],
+			[0,-8.1,0, 3.64,5.6,3.96, SKIN],
+			[0,-10.2,2.0, 2.5,0.85,0.08, SKIN_SHADE]
 		])
-		arm.rotation.z = side * 0.12
+		arm.rotation.z = side * 0.07
 		arms.append(arm)
 	head = Node3D.new()
 	head.name = "Head"
-	head.position.y = 21.3
+	head.position.y = 21.5
 	torso.add_child(head)
 	var features := [
-		[0,4,0, 9,8,8, SKIN], [0,4.7,-2.7, 9.6,8,3.6, HAIR],
-		[0,7.3,0, 9.6,2.3,8.7, HAIR], [-3,6,4, 2.5,1.7,0.6, HAIR],
-		[0,8.7,0, 10,3.2,9.5, RUST], [0,7.6,0, 10.7,1.6,10, AMBER],
-		[0,9.5,0, 10.1,0.8,9.7, LEATHER], [0,9,5, 3.8,3.6,1.1, INK],
-		[0,9,5.7, 2.4,2.2,0.5, BRASS], [0,9.3,6, 1.5,1.2,0.2, Color("fff6cb")],
-		[0,1.4,4, 1.7,0.45,0.3, Color("8c483b")]
+		[0,4.5,0, 9,9,8.5, SKIN],
+		[0,8.3,0, 9.1,1.5,8.6, HAIR],
+		[0,5.9,-3.2, 9.15,5.7,2.3, HAIR],
+		[-2.65,7.45,4.29, 3.7,1.6,0.15, HAIR],
+		[-3.6,6.1,4.29, 1.8,1.2,0.15, HAIR],
+		[1.75,7.9,4.29, 5.4,0.7,0.15, Color("573a2d")],
+		[0,2.0,4.3, 2.1,0.65,0.15, Color("875344")],
+		[0,3.3,4.36, 1.1,1,0.22, SKIN_SHADE]
 	]
 	for side in [-1,1]:
-		features.append([side*2,3.55,4, 1.3,1.9,0.42, INK])
-		features.append([side*2,4,4.25, 0.6,0.6,0.16, Color.WHITE])
-		features.append([side*2,5.25,4, 1.95,0.55,0.4, HAIR])
-		features.append([side*4.55,5,0, 0.9,4.2,7.5, HAIR])
-		features.append([side*4.8,3,0.9, 1,2.3,2, SKIN])
+		features.append([side*2.1,4.75,4.32, 2.15,1.1,0.12, Color("ebe5ca")])
+		features.append([side*2.1-0.2,4.75,4.41, 0.95,1.1,0.08, Color("4b5d39")])
+		features.append([side*2.1,5.65,4.33, 2.15,0.48,0.14, HAIR])
+		features.append([side*4.49,6.4,0.9, 0.18,3.3,6, HAIR])
+		features.append([side*4.48,3.8,0.3, 0.55,1.85,2, SKIN_SHADE])
 	_part(head, "Face", Vector3.ZERO, features)
 
 func animate(delta: float, gaze: Vector2) -> void:
@@ -120,11 +126,12 @@ func animate(delta: float, gaze: Vector2) -> void:
 	arms[1].rotation.x = -arms[0].rotation.x * 0.6
 
 func build_hand(pivot: Node3D) -> void:
-	var hand := _part(pivot, "Glove", Vector3.ZERO, [
-		[0,0,7, 5.6,5.6,9, PETROL], [0,0,4, 5.9,5.9,2.3, SEAM],
-		[0,0,2.5, 6,6,1.3, AMBER], [0,0,1.5, 5.7,5.7,1, LEATHER],
-		[0,0,-1, 5.2,5.2,4.6, GLOVE], [-2.6,0.5,-1.5, 1.4,2.7,2.6, LEATHER],
-		[0,2.6,-0.7, 3.8,0.35,2.8, LEATHER], [0,2.85,-0.4, 2,0.25,0.6, BRASS],
-		[-2.85,0,5.8, 0.3,2.2,1.3, SEAM]
+	# The same olive sleeve, tan cuff and bare hand as the inventory model.
+	var hand := _part(pivot, "SleeveAndHand", Vector3.ZERO, [
+		[0,0,5.75, 4.1,4.1,6.5, CLOTH],
+		[0,0,2.2, 4.16,4.16,1.1, COLLAR],
+		[0,0,-0.85, 4,4,5.1, SKIN],
+		[0,2.02,-2.1, 2.7,0.08,1.4, SKIN_SHADE],
+		[-1.15,2.02,6, 0.55,0.08,4.5, SEAM]
 	])
-	hand.scale = Vector3.ONE * 0.028
+	hand.scale = Vector3.ONE * 0.043

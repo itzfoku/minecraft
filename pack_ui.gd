@@ -4,9 +4,14 @@ const ITEM_NAMES := ["", "Земля", "Камень", "Доски", "Стекл
 const ICONS := [null, preload("res://icon_dirt.png"), preload("res://icon_stone.png"),
 	preload("res://oak_planks.png"), preload("res://glass.png"), preload("res://oak_log.png"),
 	preload("res://oak_leaves.png"), preload("res://icon_torch.png"), null, preload("res://icon_workbench.png")]
-const GOLD := Color("ffcc72")
-const MUTED := Color("a8c3c6")
-const PANEL_SIZE := Vector2(574, 558)
+const GOLD := Color("ffe293")
+const INK := Color("392f29")
+const ACCENT := Color("79613b")
+const SLOT_SIZE := 44
+const SLOT_GAP := 4
+const BAR_WIDTH := 9 * SLOT_SIZE + 8 * SLOT_GAP
+const MUTED := Color("65564a")
+const PANEL_SIZE := Vector2(488, 448)
 var player
 var panel: Panel
 var shade: ColorRect
@@ -20,9 +25,11 @@ var prompt: Label
 var hovered: Panel
 var item_name: Label
 var name_fade: Tween
-var slot_normal := _style(Color("24333f"), Color("3b505b"), 1, 6)
-var slot_focus := _style(Color("295054"), Color("7ad7c6"), 2, 6)
-var slot_active := _style(Color("473e31"), GOLD, 2, 6)
+var slot_normal := _inset(Color("9e927d"), Color("675b4c"), Color("f2e2bd"))
+var slot_focus := _inset(Color("c2b294"), Color("4e6547"), Color("e4f0bf"))
+var slot_active := _inset(Color("b7a07a"), Color("704420"), GOLD, 3)
+var bar_normal := _inset(Color("424238e8"), Color("24271f"), Color("96917a"))
+var bar_active := _inset(Color("5b5948"), Color("9b7139"), GOLD, 3)
 
 func _style(fill: Color, border: Color, weight: int, radius: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -30,6 +37,15 @@ func _style(fill: Color, border: Color, weight: int, radius: int) -> StyleBoxFla
 	style.border_color = border
 	style.set_border_width_all(weight)
 	style.set_corner_radius_all(radius)
+	return style
+
+func _inset(fill: Color, dark: Color, light: Color, width := 2) -> StyleBoxFlat:
+	var style := _style(fill, dark, width, 0)
+	style.border_color = dark
+	# An inner highlight gives the square recess a pixel-art appearance.
+	style.shadow_color = light
+	style.shadow_size = 1
+	style.shadow_offset = Vector2(1, 1)
 	return style
 
 func _panel(parent: Node, pos: Vector2, extent: Vector2, style: StyleBox) -> Panel:
@@ -51,7 +67,7 @@ func _text(parent: Node, content: String, pos: Vector2, font_size: int, tint: Co
 	parent.add_child(label)
 	return label
 
-func _slot(parent: Node, group: String, index: int, width := 52) -> Panel:
+func _slot(parent: Node, group: String, index: int, width := SLOT_SIZE) -> Panel:
 	var slot := _panel(parent, Vector2.ZERO, Vector2.ONE * width, slot_normal)
 	slot.custom_minimum_size = slot.size
 	slot.set_meta("group", group)
@@ -62,16 +78,16 @@ func _slot(parent: Node, group: String, index: int, width := 52) -> Panel:
 		slot.mouse_exited.connect(_blur.bind(slot))
 		slot.gui_input.connect(_click.bind(slot))
 	if group == "hotbar":
-		_text(slot, str(index + 1), Vector2(4,1), 11, MUTED)
+		_text(slot, str(index + 1), Vector2(3,0), 10, Color("f4ebd3"))
 	var icon := TextureRect.new()
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon.size = Vector2.ONE * (width - 20)
-	icon.position = Vector2(10,10)
+	icon.size = Vector2.ONE * (width - 14)
+	icon.position = Vector2(7,7)
 	slot.add_child(icon)
-	var count := _text(slot, "", Vector2(0, width - 23), 14, Color.WHITE)
+	var count := _text(slot, "", Vector2(0, width - 20), 14, Color.WHITE)
 	count.add_theme_color_override("font_outline_color", Color("10151e"))
 	count.add_theme_constant_override("outline_size", 4)
 	count.size.x = width - 4
@@ -85,8 +101,8 @@ func _grid(parent: Node, group: String, at: Vector2, cols: int, rows: int) -> Gr
 	grid.columns = cols
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	grid.position = at
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.add_theme_constant_override("h_separation", SLOT_GAP)
+	grid.add_theme_constant_override("v_separation", SLOT_GAP)
 	parent.add_child(grid)
 	for i in range(rows * cols):
 		_slot(grid, group, i)
@@ -112,35 +128,44 @@ func setup(owner_player) -> void:
 	shade.color = Color("050d17a6")
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	panel = _panel(shade, Vector2.ZERO, PANEL_SIZE, _style(Color("13202b"), Color("4f6871"), 2, 14))
-	_text(panel, "Инвентарь", Vector2(28,13), 23, Color.WHITE)
-	_text(panel, "E / Esc   Закрыть", Vector2(427,20), 13, MUTED)
-	var frame := _panel(panel, Vector2(29,57), Vector2(184,184), _style(Color("203d46"), Color("355560"), 1, 9))
-	_panel(frame, Vector2(31,168), Vector2(122,5), _style(Color("142e38"), Color.TRANSPARENT, 0, 2))
+	var shell := _style(Color("d9cbb0"), Color("54453a"), 3, 0)
+	shell.shadow_color = Color("160e0ac0")
+	shell.shadow_size = 8
+	shell.shadow_offset = Vector2(5, 7)
+	panel = _panel(shade, Vector2.ZERO, PANEL_SIZE, shell)
+	_panel(panel, Vector2(6,6), Vector2(476,34), _style(Color("bba885"), Color("ebdebf"), 1, 0))
+	_text(panel, "Инвентарь", Vector2(20,8), 20, INK)
+	_text(panel, "E / Esc   Закрыть", Vector2(346,15), 12, INK)
+	var frame := _panel(panel, Vector2(30,51), Vector2(148,148), _inset(Color("4b5344"), Color("61533c"), Color("f0e4c7")))
+	_panel(frame, Vector2(12,134), Vector2(124,3), _style(Color("343c31"), Color.TRANSPARENT, 0, 0))
 	var view := SubViewportContainer.new()
-	view.size = Vector2(184,184)
+	view.size = Vector2(148,148)
 	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	frame.add_child(view)
 	portrait = SubViewport.new()
-	portrait.size = Vector2i(184,184)
+	portrait.size = Vector2i(148,148)
 	portrait.transparent_bg = true
 	portrait.own_world_3d = true
 	view.add_child(portrait)
 	player.explorer.build_portrait(portrait)
-	heading = _text(panel, "Крафт", Vector2(255,52), 15, GOLD)
-	grids.craft = _grid(panel, "craft", Vector2(284,105), 2, 2)
-	grids.bench = _grid(panel, "bench", Vector2(255,78), 3, 3)
-	_text(panel, "→", Vector2(436,138), 26, MUTED)
-	result = _slot(panel, "result", 0, 62)
-	result.position = Vector2(483,129)
-	_text(panel, "Рюкзак", Vector2(29,251), 15, MUTED)
-	prompt = _text(panel, "", Vector2(136,251), 15, GOLD)
-	prompt.size.x = 409
+	_panel(panel, Vector2(192,51), Vector2(266,148), _style(Color("c6b79a"), Color("a99474"), 1, 0))
+	heading = _text(panel, "Крафт", Vector2(204,57), 15, INK)
+	grids.craft = _grid(panel, "craft", Vector2(222,94), 2, 2)
+	# The 3x3 bench uses smaller slots within the same panel.
+	grids.bench = _grid(panel, "bench", Vector2(203,79), 3, 3)
+	grids.bench.scale = Vector2.ONE * 0.79
+	_text(panel, "→", Vector2(328,112), 27, ACCENT)
+	result = _slot(panel, "result", 0, 54)
+	result.position = Vector2(387,104)
+	_text(panel, "Рюкзак", Vector2(30,206), 15, INK)
+	prompt = _text(panel, "", Vector2(125,206), 14, ACCENT)
+	prompt.size.x = 333
 	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	grids.inventory = _grid(panel, "inventory", Vector2(29,279), 9, 3)
-	grids.hotbar = _grid(panel, "hotbar", Vector2(29,465), 9, 1)
-	_text(panel, "ЛКМ  Взять / положить     ПКМ  Разделить / по одному     Shift + ЛКМ  Перенести", Vector2(29,526), 12, MUTED)
+	grids.inventory = _grid(panel, "inventory", Vector2(30,229), 9, 3)
+	grids.hotbar = _grid(panel, "hotbar", Vector2(30,380), 9, 1)
+	_text(panel, "ЛКМ  Взять   •   ПКМ  Разделить   •   Shift + ЛКМ  Перенести", Vector2(30,428), 11, MUTED)
 	cursor = _slot(self, "cursor", 0)
+	cursor.add_theme_stylebox_override("panel", _style(Color("00000000"), Color.TRANSPARENT, 0, 0))
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	show_pack(false, false)
@@ -150,8 +175,8 @@ func _layout() -> void:
 	var ratio := minf(1.0, minf((extent.x - 16) / PANEL_SIZE.x, (extent.y - 16) / PANEL_SIZE.y))
 	panel.scale = Vector2.ONE * maxf(ratio, 0.01)
 	panel.position = ((extent - PANEL_SIZE * panel.scale) * 0.5).round()
-	bar.scale = Vector2.ONE * clampf((extent.x - 16) / 516.0, 0.01, 1.0)
-	bar.position = Vector2((extent.x - 516 * bar.scale.x) / 2, extent.y - 52 * bar.scale.y - 18).round()
+	bar.scale = Vector2.ONE * clampf((extent.x - 16) / float(BAR_WIDTH), 0.01, 1.0)
+	bar.position = Vector2((extent.x - BAR_WIDTH * bar.scale.x) / 2, extent.y - SLOT_SIZE * bar.scale.y - 18).round()
 
 	item_name.position = Vector2(0, bar.position.y - 34)
 	item_name.size.x = extent.x
@@ -192,7 +217,10 @@ func _border(slot: Panel) -> void:
 	if slot == cursor:
 		return
 	var active: bool = slot.get_meta("group") == "hotbar" and slot.get_meta("index") == player.active_hotbar_slot
-	slot.add_theme_stylebox_override("panel", slot_focus if slot == hovered else (slot_active if active else slot_normal))
+	if slot.get_parent() == bar:
+		slot.add_theme_stylebox_override("panel", bar_active if active else bar_normal)
+	else:
+		slot.add_theme_stylebox_override("panel", slot_focus if slot == hovered else (slot_active if active else slot_normal))
 
 func _hint() -> void:
 	prompt.text = ""
@@ -235,6 +263,6 @@ func refresh() -> void:
 func animate(delta: float) -> void:
 	var mouse := get_viewport().get_mouse_position()
 	if cursor.visible:
-		cursor.position = (mouse + Vector2(10,10)).clamp(Vector2.ZERO, get_viewport().get_visible_rect().size - cursor.size)
-	var gaze := (panel.get_local_mouse_position() - Vector2(121, 119)) / Vector2(210,220)
+		cursor.position = (mouse + Vector2(7,7)).clamp(Vector2.ZERO, get_viewport().get_visible_rect().size - cursor.size)
+	var gaze := (panel.get_local_mouse_position() - Vector2(104, 125)) / Vector2(210,220)
 	player.explorer.animate(delta, gaze.clamp(-Vector2.ONE, Vector2.ONE))

@@ -66,8 +66,8 @@ var held_mesh: MeshInstance3D
 var displayed_id := -1
 var equip_offset := 0.0
 var sway := Vector2.ZERO
-const HAND_IDLE_POS := Vector3(0.335, -0.255, -0.54)
-const HAND_IDLE_ROT := Vector3(29, 26, -10)
+const HAND_IDLE_POS := Vector3(0.29, -0.275, -0.61)
+const HAND_IDLE_ROT := Vector3(24, 22, -12)
 var is_loading: bool = true
 var is_inventory_open: bool = false
 var inventory: Array = []
@@ -505,7 +505,7 @@ func setup_viewmodel() -> void:
 	held_mesh = MeshInstance3D.new()
 	held_mesh.name = "HeldItem"
 	held_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	held_mesh.position = Vector3(-0.01, 0.14, -0.065)
+	held_mesh.position = Vector3(-0.025, 0.125, -0.13)
 	held_mesh.rotation_degrees = Vector3(-25, 7, 6)
 	hand_pivot.add_child(held_mesh)
 
