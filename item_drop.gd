@@ -4,6 +4,8 @@ var block_id: int = 0
 var mesh_library: MeshLibrary = null
 var can_pickup: bool = false
 var target_player: Node3D = null
+var terrain: Node3D
+var resting := false
 
 var mesh_instance: MeshInstance3D = null
 var collision_shape: CollisionShape3D = null
@@ -13,6 +15,10 @@ const GRAVITY: float = 14.0
 const BASE_MESH_Y: float = 0.15
 
 func _ready() -> void:
+	if get_parent().has_method("get_block_id"):
+		terrain = get_parent()
+		# The chunk mesh has no physics body. Sample the terrain directly.
+		collision_mask = 0
 	collision_shape = CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(0.25, 0.25, 0.25)
@@ -48,6 +54,9 @@ func _physics_process(delta: float) -> void:
 	if target_player != null:
 		return
 
+	if terrain:
+		_move_on_terrain(delta)
+		return
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	else:
@@ -57,6 +66,33 @@ func _physics_process(delta: float) -> void:
 	velocity.z = move_toward(velocity.z, 0.0, 5.0 * delta)
 
 	move_and_slide()
+
+func _solid(at: Vector3) -> bool:
+	var id: int = terrain.get_block_id(at)
+	return id != -1 and id != 8
+
+func _move_on_terrain(delta: float) -> void:
+	if resting and _solid(global_position - Vector3.UP * 0.01):
+		return
+	resting = false
+	velocity.y = maxf(velocity.y - GRAVITY * delta, -32.0)
+	velocity.x = move_toward(velocity.x, 0.0, 5.0 * delta)
+	velocity.z = move_toward(velocity.z, 0.0, 5.0 * delta)
+	var next := global_position
+	var horizontal := Vector3(velocity.x, 0, velocity.z) * delta
+	if not _solid(next + horizontal):
+		next += horizontal
+	var steps := maxi(1, ceili(absf(velocity.y * delta) / 0.45))
+	for i in range(steps):
+		var candidate := next + Vector3.UP * velocity.y * delta / steps
+		if _solid(candidate):
+			if velocity.y < 0:
+				next.y = floorf(candidate.y) + 1.001
+				resting = true
+			velocity = Vector3.ZERO
+			break
+		next = candidate
+	global_position = next
 
 func _process(delta: float) -> void:
 	if is_instance_valid(mesh_instance):
@@ -81,6 +117,7 @@ func _process(delta: float) -> void:
 					queue_free()
 				else:
 					target_player = null
+					resting = false
 					if collision_shape:
 						collision_shape.disabled = false
 

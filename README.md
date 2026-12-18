@@ -7,7 +7,17 @@
 
 The player explores a procedurally generated 3D voxel world with rolling terrain, trees, and water, mining blocks and placing new ones from a hotbar to reshape the environment. They collect dropped block items and manage them in an inventory and crafting interface to gather materials and build structures.
 
-## Current progress
+## Inventory and explorer update
+
+Open the pack with E or Tab. Left-click picks up, merges or swaps stacks. Right-click takes the larger half or places one item. Shift + left-click moves items between the backpack and the hotbar. Close with E, Tab or Esc. If a held stack cannot fit, free a slot before closing.
+
+Craft one log into four planks. Arrange four planks in a square to make a workbench. Place it and right-click for the larger grid. Logs retain ID 5, including previously saved blocks. New workbenches use ID 9. Inventory contents are still session-only.
+
+The explorer preview follows the pointer while the pack is open. Its glove and sleeve also appear in first-person view with the selected item. Drops now sample voxel terrain to land. Each chunk owns its boundary faces, so edits rebuild only the affected mesh.
+
+## First semester snapshot
+
+The checklist, screenshots, code walkthrough and roadmap below describe the earlier prototype.
 
 - [x] **Procedural chunk world generation (`world.gd`):** Generates 16x64x16 voxel chunks around the player using `FastNoiseLite` Perlin terrain height, oak trees (`_build_tree_in_chunk`), water below sea level (`y = 24`), face-culled `ArrayMesh` geometry, and chunk saving/loading to `user://saves/`.
 - [x] **First-person movement & custom AABB voxel physics (`player.gd`):** Supports walking, sprinting (`Ctrl` or double-tap `W` with FOV transition), jumping, view bobbing, sneak height interpolation (`1.8` to `1.5`), sneak edge-holding to prevent walking off ledges, ceiling head-clearance checks, strict Y-axis snapping, and anti-void recovery teleport.

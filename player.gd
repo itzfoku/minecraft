@@ -60,36 +60,24 @@ var target_cam_y: float = STAND_CAM_Y
 # Рамка выделения блока и выбор блока (Хотбар / Инвентарь)
 var swing_tween: Tween
 var hand_pivot: Node3D = null
-var hand_mesh: MeshInstance3D = null
-const HAND_IDLE_POS = Vector3(0.56, -0.54, -0.46)
-const HAND_IDLE_ROT = Vector3(-48.0, 32.0, -22.0)
+var explorer = preload("res://explorer.gd").new()
+var pack = preload("res://pack_ui.gd").new()
+var held_mesh: MeshInstance3D
+var displayed_id := -1
+var equip_offset := 0.0
+var sway := Vector2.ZERO
+const HAND_IDLE_POS := Vector3(0.335, -0.255, -0.54)
+const HAND_IDLE_ROT := Vector3(29, 26, -10)
 var is_loading: bool = true
 var is_inventory_open: bool = false
 var inventory: Array = []
 var craft_input: Array = []
-var craft_grid: Array = []
-var craft_result: Dictionary = {"id": 0, "count": 0}
-var held_item = {"id": 0, "count": 0}
-var InventoryUI: Panel = null
-var craft_input_grid: GridContainer = null
-var workbench_input_grid: GridContainer = null
 var workbench_grid: Array = []
-var held_item_label: Label = null
-var current_block_id: int = 0
-var hotbar_slots: Array = []
+var using_bench := false
+var craft_result: Dictionary = {"id": 0, "count": 0}
+var held_item: Dictionary = {"id": 0, "count": 0}
 var hotbar: Array = []
-var active_hotbar_slot: int = 0
-var hotbar_ui: HBoxContainer = null
-var block_textures = [
-	preload("res://grass_side.png"),
-	preload("res://dirt.png"),
-	preload("res://stone.png"),
-	preload("res://oak_planks.png"),
-	preload("res://glass.png"),
-	preload("res://torch.png")
-]
-const HOTBAR_BLOCK_IDS: Array[int] = [0, 1, 2, 3, 4, 7]
-var torch_lights: Dictionary = {}
+var active_hotbar_slot := 0
 var selection_box: MeshInstance3D = null
 
 # Звуки шагов и блоков
@@ -150,188 +138,17 @@ func _ready() -> void:
 	if world_root:
 		world_root.add_child.call_deferred(selection_box)
 
-	# Программное создание графического Хотбара (CanvasLayer + HBoxContainer)
-	var ui_layer := CanvasLayer.new()
-	ui_layer.name = "HotbarUI"
-	add_child(ui_layer)
-
-	hotbar_ui = HBoxContainer.new()
-	hotbar_ui.name = "hotbar_ui"
-	hotbar_ui.alignment = BoxContainer.ALIGNMENT_CENTER
-	hotbar_ui.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hotbar_ui.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	hotbar_ui.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	hotbar_ui.offset_bottom = -20
-	hotbar_ui.add_theme_constant_override("separation", 5)
-	ui_layer.add_child(hotbar_ui)
-
-	for i in range(9):
-		var slot := _create_slot_panel(Vector2(48, 48))
-		slot.name = "HotbarSlot_%d" % i
-		slot.set_meta("type", "hotbar")
-		slot.set_meta("slot_index", i)
-		slot.gui_input.connect(_on_slot_gui_input.bind(slot))
-		hotbar_ui.add_child(slot)
-
-	# Прицел (Crosshair) по центру экрана
-	var crosshair := ColorRect.new()
-	crosshair.name = "Crosshair"
-	crosshair.size = Vector2(4, 4)
-	crosshair.custom_minimum_size = Vector2(4, 4)
-	crosshair.color = Color.WHITE
-	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
-	ui_layer.add_child(crosshair)
-
-	# Хотбар: 9 слотов данных со стартовым лутом
-	hotbar.clear()
-	for i in range(9):
-		hotbar.append({"id": 0, "count": 0})
-	hotbar[0] = {"id": 1, "count": 64} # Земля
-	hotbar[1] = {"id": 2, "count": 32} # Камень
-	hotbar[2] = {"id": 7, "count": 16} # Факелы
-
-	# Инвентарь: 27 пустых слотов данных и интерфейс (Panel + GridContainer 9x3)
-	inventory.clear()
-	for i in range(27):
-		inventory.append({"id": 0, "count": 0})
-
-	craft_input.clear()
-	for i in range(4):
-		craft_input.append({"id": 0, "count": 0})
-	craft_grid = craft_input
-	craft_result = {"id": 0, "count": 0}
-
-	workbench_grid.clear()
-	for i in range(9):
-		workbench_grid.append({"id": 0, "count": 0})
-
-	InventoryUI = Panel.new()
-	InventoryUI.name = "InventoryUI"
-	InventoryUI.custom_minimum_size = Vector2(530, 400)
-	InventoryUI.size = Vector2(530, 400)
-	var inv_style := StyleBoxFlat.new()
-	inv_style.bg_color = Color("#C6C6C6")
-	inv_style.border_width_left = 4
-	inv_style.border_width_top = 4
-	inv_style.border_width_right = 4
-	inv_style.border_width_bottom = 4
-	inv_style.border_color = Color("#373737")
-	InventoryUI.add_theme_stylebox_override("panel", inv_style)
-	ui_layer.add_child(InventoryUI)
-	InventoryUI.set_anchors_preset(Control.PRESET_CENTER)
-	InventoryUI.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
-	InventoryUI.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	InventoryUI.grow_vertical = Control.GROW_DIRECTION_BOTH
-	InventoryUI.visible = false
-
-	# Живой 3D-рендер персонажа (SubViewportContainer + SubViewport 120x160)
-	var viewport_container := SubViewportContainer.new()
-	viewport_container.name = "SkinViewportContainer"
-	viewport_container.custom_minimum_size = Vector2(120, 160)
-	viewport_container.size = Vector2(120, 160)
-	viewport_container.position = Vector2(35, 25)
-	InventoryUI.add_child(viewport_container)
-
-	var viewport := SubViewport.new()
-	viewport.name = "SkinViewport"
-	viewport.size = Vector2i(120, 160)
-	viewport.transparent_bg = true
-	viewport.own_world_3d = true
-	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	viewport_container.add_child(viewport)
-
-	var cam := Camera3D.new()
-	cam.name = "Camera3D"
-	cam.position = Vector3(0, 1, 3)
-	viewport.add_child(cam)
-
-	var light := DirectionalLight3D.new()
-	light.name = "DirectionalLight3D"
-	light.rotation_degrees = Vector3(-45, 45, 0)
-	viewport.add_child(light)
-
-	var body_inst := MeshInstance3D.new()
-	body_inst.name = "Body"
-	var capsule := CapsuleMesh.new()
-	body_inst.mesh = capsule
-	body_inst.position = Vector3(0, 0.8, 0)
-	viewport.add_child(body_inst)
-
-	var head_inst := MeshInstance3D.new()
-	head_inst.name = "Head"
-	var head_box := BoxMesh.new()
-	head_box.size = Vector3(0.5, 0.5, 0.5)
-	head_inst.mesh = head_box
-	head_inst.position = Vector3(0, 0.8, 0)
-	body_inst.add_child(head_inst)
-
-	# Сетка крафта 2x2 в верхней правой части
-	craft_input_grid = GridContainer.new()
-	craft_input_grid.name = "craft_input_grid"
-	craft_input_grid.columns = 2
-	craft_input_grid.add_theme_constant_override("h_separation", 8)
-	craft_input_grid.add_theme_constant_override("v_separation", 8)
-	craft_input_grid.position = Vector2(280, 53)
-	InventoryUI.add_child(craft_input_grid)
-
-	for i in range(4):
-		var slot := _create_slot_panel(Vector2(48, 48))
-		slot.name = "CraftSlot_%d" % i
-		slot.set_meta("craft_index", i)
-		slot.gui_input.connect(_on_craft_slot_gui_input.bind(slot))
-		craft_input_grid.add_child(slot)
-
-	# Сетка 3x3 для верстака
-	workbench_input_grid = GridContainer.new()
-	workbench_input_grid.name = "workbench_input_grid"
-	workbench_input_grid.columns = 3
-	workbench_input_grid.add_theme_constant_override("h_separation", 8)
-	workbench_input_grid.add_theme_constant_override("v_separation", 8)
-	workbench_input_grid.position = Vector2(245, 35)
-	workbench_input_grid.visible = false
-	InventoryUI.add_child(workbench_input_grid)
-
-	for i in range(9):
-		var slot := _create_slot_panel(Vector2(48, 48))
-		slot.name = "WorkbenchSlot_%d" % i
-		slot.set_meta("type", "workbench_craft")
-		slot.set_meta("slot_index", i)
-		slot.gui_input.connect(_on_slot_gui_input.bind(slot))
-		workbench_input_grid.add_child(slot)
-
-	# Слот результата крафта (64x64 правее сетки 2x2)
-	var craft_result_slot := _create_slot_panel(Vector2(64, 64))
-	craft_result_slot.name = "craft_result_slot"
-	craft_result_slot.position = Vector2(420, 73)
-	craft_result_slot.gui_input.connect(_on_craft_result_gui_input.bind(craft_result_slot))
-	InventoryUI.add_child(craft_result_slot)
-
-	# Основной GridContainer (27 слотов) в нижней половине окна
-	var inv_grid := GridContainer.new()
-	inv_grid.name = "InventoryGrid"
-	inv_grid.columns = 9
-	inv_grid.add_theme_constant_override("h_separation", 8)
-	inv_grid.add_theme_constant_override("v_separation", 8)
-	inv_grid.position = Vector2(17, 215)
-	InventoryUI.add_child(inv_grid)
-
-	for i in range(27):
-		var slot := _create_slot_panel(Vector2(48, 48))
-		slot.name = "InvSlot_%d" % i
-		slot.set_meta("type", "inventory")
-		slot.set_meta("slot_index", i)
-		slot.gui_input.connect(_on_slot_gui_input.bind(slot))
-		inv_grid.add_child(slot)
-
-	held_item_label = Label.new()
-	held_item_label.name = "held_item_label"
-	held_item_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	held_item_label.add_theme_font_size_override("font_size", 12)
-	held_item_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 1))
-	held_item_label.add_theme_constant_override("shadow_offset_x", 1)
-	held_item_label.add_theme_constant_override("shadow_offset_y", 1)
-	InventoryUI.add_child(held_item_label)
+	for group in ["hotbar", "inventory", "craft", "bench"]:
+		var cells := slots(group)
+		var capacity: int = {"hotbar": 9, "inventory": 27, "craft": 4, "bench": 9}[group]
+		for i in range(capacity):
+			cells.append(_empty())
+	hotbar[0] = {"id": 1, "count": 64}
+	hotbar[1] = {"id": 2, "count": 32}
+	hotbar[2] = {"id": 7, "count": 16}
+	pack.name = "PackUI"
+	add_child(pack)
+	pack.setup(self)
 
 	# Экран загрузки мира (Building Terrain)
 	var loading_ui := CanvasLayer.new()
@@ -353,7 +170,7 @@ func _ready() -> void:
 
 	add_child(loading_ui)
 
-	_update_inventory_ui()
+	_update_inventory_ui.call_deferred()
 
 func finish_loading() -> void:
 	is_loading = false
@@ -378,20 +195,6 @@ func _play_sfx(sfx_player: AudioStreamPlayer, stream: AudioStream) -> void:
 	sfx_player.stream = stream
 	sfx_player.pitch_scale = randf_range(0.8, 1.2)
 	sfx_player.play()
-
-func _spawn_torch_light(place_pos: Vector3i) -> void:
-	if torch_lights.has(place_pos):
-		return
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.85, 0.4)
-	light.light_energy = 2.0
-	light.omni_range = 12.0
-	light.shadow_enabled = false
-	var world_root: Node = get_parent() if get_parent() else get_tree().current_scene
-	if world_root:
-		world_root.add_child(light)
-		light.global_position = grid_map.to_global(grid_map.map_to_local(place_pos))
-		torch_lights[place_pos] = light
 
 func _create_selection_box() -> MeshInstance3D:
 	var box_inst := MeshInstance3D.new()
@@ -432,245 +235,155 @@ func _create_selection_box() -> MeshInstance3D:
 	box_inst.hide()
 	return box_inst
 
-func _create_slot_panel(slot_size: Vector2 = Vector2(48, 48)) -> Panel:
-	var slot := Panel.new()
-	slot.custom_minimum_size = slot_size
-	slot.size = slot_size
+const STACK_LIMIT := 64
+const LOG := 5
+const PLANKS := 3
+const BENCH := 9
 
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#8B8B8B")
-	style.border_width_left = 3
-	style.border_width_top = 3
-	style.border_width_right = 3
-	style.border_width_bottom = 3
-	style.border_color = Color("#373737")
-	slot.add_theme_stylebox_override("panel", style)
+func _empty() -> Dictionary:
+	return {"id": 0, "count": 0}
 
-	# Нижняя и правая рамки (свет): #FFFFFF (белый) для эффекта вдавленности
-	var b_white := ColorRect.new()
-	b_white.color = Color("#FFFFFF")
-	b_white.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	b_white.offset_top = -3
-	b_white.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	slot.add_child(b_white)
+func slots(group: String) -> Array:
+	match group:
+		"inventory": return inventory
+		"hotbar": return hotbar
+		"craft": return craft_input
+		"bench": return workbench_grid
+	return []
 
-	var r_white := ColorRect.new()
-	r_white.color = Color("#FFFFFF")
-	r_white.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	r_white.offset_left = -3
-	r_white.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	slot.add_child(r_white)
+# Fill partial stacks first. Keep any overflow with its original owner.
+func _deposit(stack: Dictionary, destinations: Array) -> void:
+	if stack.count <= 0:
+		return
+	for fill_empty in [false, true]:
+		for group in destinations:
+			for cell in group:
+				if is_same(cell, stack):
+					continue
+				if (cell.count == 0) != fill_empty:
+					continue
+				if cell.count > 0 and cell.id != stack.id:
+					continue
+				var amount := mini(stack.count, STACK_LIMIT - cell.count)
+				cell.id = stack.id
+				cell.count += amount
+				stack.count -= amount
+				if stack.count == 0:
+					stack.id = 0
+					return
 
-	var icon_size: Vector2 = Vector2(40, 40) if slot_size.x > 50 else Vector2(32, 32)
-	var item_icon := TextureRect.new()
-	item_icon.name = "item_icon"
-	item_icon.custom_minimum_size = icon_size
-	item_icon.size = icon_size
-	item_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	item_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	item_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	item_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	slot.add_child(item_icon)
-	item_icon.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
-	slot.set_meta("item_icon", item_icon)
-
-	var label := Label.new()
-	label.name = "Label"
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	label.offset_right = -4
-	label.offset_bottom = -2
-	label.add_theme_font_size_override("font_size", 12)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 1))
-	label.add_theme_constant_override("shadow_offset_x", 1)
-	label.add_theme_constant_override("shadow_offset_y", 1)
-	slot.add_child(label)
-	slot.set_meta("label", label)
-
-	return slot
-
-func _on_slot_gui_input(event: InputEvent, slot: Control) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var slot_type = slot.get_meta("type") if slot.has_meta("type") else "inventory"
-		var idx: int = slot.get_meta("slot_index")
-		if slot_type == "hotbar":
-			var temp = hotbar[idx]
-			hotbar[idx] = held_item
-			held_item = temp
-		elif slot_type == "workbench_craft":
-			var temp = workbench_grid[idx]
-			workbench_grid[idx] = held_item
-			held_item = temp
-			_check_workbench_recipe()
-		else:
-			var temp = inventory[idx]
-			inventory[idx] = held_item
-			held_item = temp
-		_update_inventory_ui()
-
-func _on_craft_slot_gui_input(event: InputEvent, slot: Control) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var idx: int = slot.get_meta("craft_index")
-		var temp = craft_input[idx]
-		craft_input[idx] = held_item
-		held_item = temp
-		_check_recipe()
-		_update_inventory_ui()
+func slot_click(group: String, index: int, right: bool, quick: bool) -> void:
+	if not is_inventory_open:
+		return
+	if group == "result":
+		_take_result()
+	else:
+		var cells := slots(group)
+		if index < 0 or index >= cells.size():
+			return
+		var cell: Dictionary = cells[index]
+		if quick and not right and held_item.count == 0:
+			var targets := [inventory] if group == "hotbar" else [hotbar]
+			if group in ["craft", "bench"]:
+				targets = [hotbar, inventory]
+			_deposit(cell, targets)
+		elif held_item.count == 0:
+			if cell.count > 0:
+				var amount := ceili(cell.count / 2.0) if right else int(cell.count)
+				held_item = {"id": cell.id, "count": amount}
+				cell.count -= amount
+				if cell.count == 0:
+					cells[index] = _empty()
+		elif cell.count == 0 or cell.id == held_item.id:
+			var amount := mini(1 if right else held_item.count, STACK_LIMIT - cell.count)
+			cell.id = held_item.id
+			cell.count += amount
+			held_item.count -= amount
+			if held_item.count == 0:
+				held_item = _empty()
+		elif not right:
+			cells[index] = held_item
+			held_item = cell
+	_update_inventory_ui()
 
 func _check_recipe() -> void:
-	var all_planks := true
-	for i in range(craft_grid.size()):
-		if craft_grid[i].id != 4 or craft_grid[i].count < 1:
-			all_planks = false
-			break
-	if all_planks and craft_grid.size() == 4:
-		craft_result = {"id": 5, "count": 1}
-	else:
-		craft_result = {"id": 0, "count": 0}
+	craft_result = _empty()
+	var cells := workbench_grid if using_bench else craft_input
+	var width := 3 if using_bench else 2
+	var used: Array[int] = []
+	for i in range(cells.size()):
+		if cells[i].count > 0:
+			used.append(i)
+	if used.size() == 1 and cells[used[0]].id == LOG:
+		craft_result = {"id": PLANKS, "count": 4}
+	elif used.size() == 4:
+		var first := used[0]
+		if first % width == width - 1 or used != [first, first+1, first+width, first+width+1]:
+			return
+		for i in used:
+			if cells[i].id != PLANKS:
+				return
+		craft_result = {"id": BENCH, "count": 1}
 
-func _check_workbench_recipe() -> void:
-	pass
-
-func _on_craft_result_gui_input(event: InputEvent, _slot: Control) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if craft_result.id != 0:
-			var can_take := false
-			if held_item.id == 0:
-				held_item = craft_result.duplicate()
-				can_take = true
-			elif held_item.id == craft_result.id and held_item.count + craft_result.count <= 64:
-				held_item.count += craft_result.count
-				can_take = true
-			if can_take:
-				craft_result = {"id": 0, "count": 0}
-				var active_craft = workbench_grid if (workbench_input_grid and workbench_input_grid.visible) else craft_grid
-				for i in range(active_craft.size()):
-					if active_craft[i].count > 0:
-						active_craft[i].count -= 1
-						if active_craft[i].count <= 0:
-							active_craft[i] = {"id": 0, "count": 0}
-				if workbench_input_grid and workbench_input_grid.visible:
-					_check_workbench_recipe()
-				else:
-					_check_recipe()
-				_update_inventory_ui()
-
-func _set_slot_view(slot: Control, item_id: int, item_count: int) -> void:
-	var icon_tex: Texture2D = null
-	if item_id == 1:
-		icon_tex = preload("res://icon_dirt.png")
-	elif item_id == 2:
-		icon_tex = preload("res://icon_stone.png")
-	elif item_id == 7:
-		icon_tex = preload("res://icon_torch.png")
-	elif item_id == 3:
-		icon_tex = preload("res://oak_planks.png")
-	elif item_id == 4:
-		icon_tex = preload("res://icon_planks.png")
-	elif item_id == 5:
-		icon_tex = preload("res://icon_workbench.png")
-	elif item_id == 6:
-		icon_tex = preload("res://oak_leaves.png")
-
-	if slot.has_meta("item_icon"):
-		var icon = slot.get_meta("item_icon") as TextureRect
-		if icon:
-			icon.texture = icon_tex
-
-	if slot.has_meta("label"):
-		var lbl = slot.get_meta("label") as Label
-		if lbl:
-			if item_id != 0 and item_count > 1:
-				lbl.text = str(item_count)
-			else:
-				lbl.text = ""
+func _take_result() -> void:
+	_check_recipe()
+	if craft_result.count == 0 or held_item.count + craft_result.count > STACK_LIMIT:
+		return
+	if held_item.count > 0 and held_item.id != craft_result.id:
+		return
+	held_item.id = craft_result.id
+	held_item.count += craft_result.count
+	var cells := workbench_grid if using_bench else craft_input
+	for cell in cells:
+		if cell.count > 0:
+			cell.count -= 1
+			if cell.count == 0:
+				cell.id = 0
 
 func _update_inventory_ui() -> void:
-	if InventoryUI:
-		var inv_grid := InventoryUI.get_node_or_null("InventoryGrid") as GridContainer
-		if inv_grid:
-			for i in range(mini(inventory.size(), inv_grid.get_child_count())):
-				var slot := inv_grid.get_child(i)
-				_set_slot_view(slot, inventory[i].id, inventory[i].count)
-
-		var craft_grid_node := InventoryUI.get_node_or_null("craft_input_grid") as GridContainer
-		if craft_grid_node:
-			for i in range(mini(craft_input.size(), craft_grid_node.get_child_count())):
-				var slot := craft_grid_node.get_child(i)
-				_set_slot_view(slot, craft_input[i].id, craft_input[i].count)
-
-		var wb_grid_node := workbench_input_grid
-		if wb_grid_node == null:
-			wb_grid_node = InventoryUI.get_node_or_null("workbench_input_grid") as GridContainer
-		if wb_grid_node:
-			for i in range(mini(workbench_grid.size(), wb_grid_node.get_child_count())):
-				var slot := wb_grid_node.get_child(i)
-				_set_slot_view(slot, workbench_grid[i].id, workbench_grid[i].count)
-
-		var res_slot := InventoryUI.get_node_or_null("craft_result_slot") as Panel
-		if res_slot:
-			_set_slot_view(res_slot, craft_result.id, craft_result.count)
-
-	var hotbar_container: HBoxContainer = hotbar_ui
-	if hotbar_container == null and has_node("HotbarUI/hotbar_ui"):
-		hotbar_container = get_node("HotbarUI/hotbar_ui") as HBoxContainer
-	if hotbar_container:
-		for i in range(mini(hotbar.size(), hotbar_container.get_child_count())):
-			var slot := hotbar_container.get_child(i) as Control
-			_set_slot_view(slot, hotbar[i].id, hotbar[i].count)
-			if i == active_hotbar_slot:
-				slot.modulate = Color(1.5, 1.5, 1.5)
-			else:
-				slot.modulate = Color(1.0, 1.0, 1.0)
+	if is_inventory_open:
+		_check_recipe()
+	pack.refresh()
+	var selected: int = hotbar[active_hotbar_slot].id
+	if selected != displayed_id and held_mesh:
+		displayed_id = selected
+		pack.announce(selected)
+		held_mesh.mesh = world.mesh_library.get_item_mesh(selected) if selected > 0 and world else null
+		held_mesh.visible = held_mesh.mesh != null
+		held_mesh.scale = Vector3.ONE * 0.155
+		if selected == 7:
+			held_mesh.scale = Vector3(0.095, 0.185, 0.095)
+		equip_offset = 0.075
 
 func add_to_inventory(id: int) -> bool:
-	var item_id: int = 1 if id == 0 else id
-
-	for arr in [hotbar, inventory]:
-		for i in range(arr.size()):
-			if arr[i].id == item_id and arr[i].count < 64:
-				arr[i].count += 1
-				_update_inventory_ui()
-				return true
-
-	for arr in [hotbar, inventory]:
-		for i in range(arr.size()):
-			if arr[i].id == 0:
-				arr[i] = {"id": item_id, "count": 1}
-				_update_inventory_ui()
-				return true
-
-	return false
+	var stack := {"id": 1 if id == 0 else id, "count": 1}
+	_deposit(stack, [hotbar, inventory])
+	if stack.count > 0:
+		return false
+	_update_inventory_ui()
+	return true
 
 func _pickup_item(item_id: int) -> void:
 	add_to_inventory(item_id)
 
-func _toggle_inventory() -> void:
-	is_inventory_open = !is_inventory_open
-	is_sprint_active = false
-	if InventoryUI:
-		InventoryUI.visible = is_inventory_open
-	if craft_input_grid:
-		craft_input_grid.visible = true
-	if workbench_input_grid:
-		workbench_input_grid.visible = false
-
-	var skin_vp: SubViewport = null
-	if InventoryUI:
-		skin_vp = InventoryUI.get_node_or_null("SkinViewportContainer/SkinViewport") as SubViewport
-
+func _toggle_inventory(bench := false) -> void:
 	if is_inventory_open:
-		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-		if held_item_label:
-			held_item_label.global_position = get_viewport().get_mouse_position() + Vector2(15, 15)
-		if skin_vp:
-			skin_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	else:
-		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-		if skin_vp:
-			skin_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_deposit(held_item, [hotbar, inventory])
+		if held_item.count > 0:
+			_update_inventory_ui()
+			pack.prompt.text = "Нет места. Положи предмет в слот"
+			return
+		# Leftover ingredients stay in their grid when the backpack is full.
+		for cell in (workbench_grid if using_bench else craft_input):
+			_deposit(cell, [hotbar, inventory])
+	is_inventory_open = not is_inventory_open
+	using_bench = is_inventory_open and bench
+	is_sprint_active = false
+	hand_pivot.visible = not is_inventory_open
+	selection_box.hide()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if is_inventory_open else Input.MOUSE_MODE_CAPTURED
+	pack.show_pack(is_inventory_open, using_bench)
+	_update_inventory_ui()
 
 func _input(event: InputEvent) -> void:
 	if is_loading:
@@ -678,17 +391,15 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key_code: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		if key_code == KEY_E or key_code == KEY_TAB or (is_inventory_open and key_code == KEY_ESCAPE):
-			if not is_inventory_open:
-				if craft_input_grid:
-					craft_input_grid.visible = true
-				if workbench_input_grid:
-					workbench_input_grid.visible = false
 			_toggle_inventory()
 			get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_loading:
+		return
 	if not is_inventory_open:
 		if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			sway = (sway + event.relative * 0.00045).clamp(Vector2(-0.028,-0.025), Vector2(0.028,0.025))
 			rotate_y(-event.relative.x * mouse_sensitivity)
 			head.rotate_x(-event.relative.y * mouse_sensitivity)
 			head.rotation.x = clamp(head.rotation.x, deg_to_rad(-89.0), deg_to_rad(89.0))
@@ -702,11 +413,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.pressed:
 			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 				active_hotbar_slot = (active_hotbar_slot - 1 + 9) % 9
-				current_block_id = active_hotbar_slot
 				_update_inventory_ui()
 			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				active_hotbar_slot = (active_hotbar_slot + 1) % 9
-				current_block_id = active_hotbar_slot
 				_update_inventory_ui()
 			elif event.button_index == MOUSE_BUTTON_LEFT:
 				if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -740,19 +449,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					if hit_res.hit:
 						var target_pos: Vector3i = hit_res.block_pos
 						var target_block: int = hit_res.id
-						if target_block == 5: # Кликнули по верстаку
-							is_inventory_open = true
-							if InventoryUI:
-								InventoryUI.visible = true
-							if craft_input_grid:
-								craft_input_grid.visible = false
-							if workbench_input_grid:
-								workbench_input_grid.visible = true
-							var skin_vp = InventoryUI.get_node_or_null("SkinViewportContainer/SkinViewport") as SubViewport if InventoryUI else null
-							if skin_vp:
-								skin_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-							Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-							_update_inventory_ui()
+						if target_block == BENCH:
+							_toggle_inventory(true)
 							return
 
 						if active_hotbar_slot >= 0 and active_hotbar_slot < hotbar.size():
@@ -774,7 +472,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			if (key_code >= KEY_1 and key_code <= KEY_9) or (event.keycode >= KEY_1 and event.keycode <= KEY_9):
 				var num = key_code - KEY_1 if (key_code >= KEY_1 and key_code <= KEY_9) else (event.keycode - KEY_1)
 				active_hotbar_slot = num
-				current_block_id = active_hotbar_slot
 				_update_inventory_ui()
 
 		# Спринт на двойное W
@@ -790,121 +487,27 @@ func _unhandled_input(event: InputEvent) -> void:
 			is_sprint_active = false
 
 func swing_hand() -> void:
-	if not is_instance_valid(hand_pivot):
-		return
 	if swing_tween and swing_tween.is_valid():
 		swing_tween.kill()
-
-	hand_pivot.position = HAND_IDLE_POS
-	hand_pivot.rotation_degrees = HAND_IDLE_ROT
-
-	swing_tween = create_tween().set_parallel(false)
-	# Резкий выпад — рука уходит вниз-вперед
-	swing_tween.tween_property(hand_pivot, "rotation_degrees", Vector3(-75.0, -10.0, 10.0), 0.08).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	# Плавный возврат в исходное положение
-	swing_tween.tween_property(hand_pivot, "rotation_degrees", HAND_IDLE_ROT, 0.14).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	swing_tween = create_tween().set_trans(Tween.TRANS_SINE)
+	swing_tween.tween_property(hand_pivot, "position", Vector3(0.17, -0.22, -0.72), 0.095)
+	swing_tween.parallel().tween_property(hand_pivot, "rotation_degrees", Vector3(14, 43, -26), 0.095)
+	swing_tween.tween_property(hand_pivot, "position", HAND_IDLE_POS, 0.155)
+	swing_tween.parallel().tween_property(hand_pivot, "rotation_degrees", HAND_IDLE_ROT, 0.155)
 
 func setup_viewmodel() -> void:
-	if camera == null:
-		return
-	if camera.has_node("HandPivot"):
-		camera.get_node("HandPivot").queue_free()
-
 	hand_pivot = Node3D.new()
 	hand_pivot.name = "HandPivot"
 	camera.add_child(hand_pivot)
 	hand_pivot.position = HAND_IDLE_POS
 	hand_pivot.rotation_degrees = HAND_IDLE_ROT
-
-	hand_mesh = MeshInstance3D.new()
-	hand_mesh.name = "HandMesh"
-	hand_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	hand_mesh.mesh = _build_steve_arm_mesh()
-	hand_mesh.material_override = _build_steve_arm_material()
-	hand_mesh.position = Vector3(0.0, 0.20, 0.0)
-	hand_pivot.add_child(hand_mesh)
-
-func _build_steve_arm_material() -> StandardMaterial3D:
-	var img = Image.create(16, 16, false, Image.FORMAT_RGBA8)
-
-	var p = {
-		"0": Color("b9855c"),
-		"1": Color("c69268"),
-		"2": Color("a8754c"),
-		"3": Color("96633c"),
-		"s": Color("238988"),
-		"l": Color("2ea1a0"),
-		"d": Color("1b6d6c")
-	}
-
-	var skin_map = [
-		"3322112333223323",
-		"3221111232223223",
-		"2200110022222202",
-		"2200010022222202",
-		"2001100002222002",
-		"2011000000222002",
-		"2011000000022002",
-		"2000000000022002",
-		"dsslsslsddssddsd",
-		"dssllsslddssddsd",
-		"dsssssslddssssdd",
-		"ddssssddddssssdd",
-		"3212000000000000",
-		"2112000000000000",
-		"3223000000000000",
-		"3333000000000000"
-	]
-
-	for y in range(16):
-		var row: String = skin_map[y]
-		for x in range(16):
-			var key = row.substr(x, 1)
-			img.set_pixel(x, y, p.get(key, p["0"]))
-
-	var tex = ImageTexture.create_from_image(img)
-	var mat = StandardMaterial3D.new()
-	mat.albedo_texture = tex
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_BACK
-	return mat
-
-func _build_steve_arm_mesh() -> ArrayMesh:
-	var st = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var w = 0.125
-	var h = 0.375
-
-	var add_quad = func(tl: Vector3, tr: Vector3, br: Vector3, bl: Vector3, n: Vector3, uv_rect: Rect2, shade: float):
-		var eps = 0.001
-		var uv_tl = uv_rect.position + Vector2(eps, eps)
-		var uv_tr = Vector2(uv_rect.end.x - eps, uv_rect.position.y + eps)
-		var uv_br = uv_rect.end - Vector2(eps, eps)
-		var uv_bl = Vector2(uv_rect.position.x + eps, uv_rect.end.y - eps)
-		var col = Color(shade, shade, shade, 1.0)
-		st.set_color(col); st.set_normal(n); st.set_uv(uv_tl); st.add_vertex(tl)
-		st.set_color(col); st.set_normal(n); st.set_uv(uv_tr); st.add_vertex(tr)
-		st.set_color(col); st.set_normal(n); st.set_uv(uv_br); st.add_vertex(br)
-		st.set_color(col); st.set_normal(n); st.set_uv(uv_tl); st.add_vertex(tl)
-		st.set_color(col); st.set_normal(n); st.set_uv(uv_br); st.add_vertex(br)
-		st.set_color(col); st.set_normal(n); st.set_uv(uv_bl); st.add_vertex(bl)
-
-	var uv_right = Rect2(0.0 / 16.0,  0.0, 4.0 / 16.0, 12.0 / 16.0)
-	var uv_front = Rect2(4.0 / 16.0,  0.0, 4.0 / 16.0, 12.0 / 16.0)
-	var uv_left  = Rect2(8.0 / 16.0,  0.0, 4.0 / 16.0, 12.0 / 16.0)
-	var uv_back  = Rect2(12.0 / 16.0, 0.0, 4.0 / 16.0, 12.0 / 16.0)
-	var uv_fist  = Rect2(0.0 / 16.0, 12.0 / 16.0, 4.0 / 16.0, 4.0 / 16.0)
-
-	add_quad.call(Vector3(-w, h, w),  Vector3(w, h, w),   Vector3(w, -h, w),   Vector3(-w, -h, w),  Vector3(0, 0, 1),  uv_front, 0.92)
-	add_quad.call(Vector3(w, h, -w),  Vector3(-w, h, -w), Vector3(-w, -h, -w), Vector3(w, -h, -w),  Vector3(0, 0, -1), uv_back,  0.85)
-	add_quad.call(Vector3(-w, h, -w), Vector3(-w, h, w),  Vector3(-w, -h, w),  Vector3(-w, -h, -w), Vector3(-1, 0, 0), uv_left,  0.88)
-	add_quad.call(Vector3(w, h, w),   Vector3(w, h, -w),  Vector3(w, -h, -w),  Vector3(w, -h, w),   Vector3(1, 0, 0),  uv_right, 0.95)
-	add_quad.call(Vector3(-w, h, -w), Vector3(w, h, -w),  Vector3(w, h, w),    Vector3(-w, h, w),   Vector3(0, 1, 0),  uv_fist,  1.00)
-	add_quad.call(Vector3(-w, -h, w), Vector3(w, -h, w),  Vector3(w, -h, -w),  Vector3(-w, -h, -w), Vector3(0, -1, 0), uv_fist,  0.75)
-
-	return st.commit()
+	explorer.build_hand(hand_pivot)
+	held_mesh = MeshInstance3D.new()
+	held_mesh.name = "HeldItem"
+	held_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	held_mesh.position = Vector3(-0.01, 0.14, -0.065)
+	held_mesh.rotation_degrees = Vector3(-25, 7, 6)
+	hand_pivot.add_child(held_mesh)
 
 func _is_sneaking() -> bool:
 	if Input.is_physical_key_pressed(KEY_SHIFT) or (InputMap.has_action("sneak") and Input.is_action_pressed("sneak")):
@@ -1185,12 +788,18 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 
 func _process(delta: float) -> void:
-	if is_inventory_open and held_item_label:
-		held_item_label.global_position = get_viewport().get_mouse_position() + Vector2(15, 15)
-		if held_item.id != 0:
-			held_item_label.text = str(held_item.id) + "\nx" + str(held_item.count)
-		else:
-			held_item_label.text = ""
+	if is_loading:
+		return
+	if is_inventory_open:
+		pack.animate(delta)
+		return
+	sway = sway.lerp(Vector2.ZERO, 1.0 - exp(-9.0 * delta))
+	equip_offset = move_toward(equip_offset, 0, delta * 0.52)
+	if not swing_tween or not swing_tween.is_running():
+		var speed := minf(Vector2(velocity.x, velocity.z).length() / SPEED_WALK, 1.0)
+		var bob := Vector3(cos(distance_walked * 2.2) * 0.014, sin(distance_walked * 4.4) * 0.012, 0) * speed
+		var target := HAND_IDLE_POS + bob + Vector3(-sway.x, sway.y - equip_offset, 0)
+		hand_pivot.position = hand_pivot.position.lerp(target, 1.0 - exp(-18.0 * delta))
 
 	# Обновление позиции черной рамки SelectionBox по воксельному рейкасту
 	if selection_box and selection_box.is_inside_tree():

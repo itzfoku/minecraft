@@ -11,10 +11,11 @@ var cave_noise = FastNoiseLite.new()
 var world_seed: int = 0
 
 var loaded_chunks: Dictionary = {} # Vector2i -> Array[int]
-var active_chunks: Dictionary = loaded_chunks
 var chunk_meshes: Dictionary = {}  # Vector2i -> MeshInstance3D
 var current_player_chunk: Vector2i = Vector2i(999999, 999999)
-var chunk_queue: Array = []
+var chunk_queue: Array[Vector2i] = []
+var unload_queue: Array[Vector2i] = []
+var dirty_chunks: Dictionary = {}
 var is_generating: bool = false
 var mesh_library: MeshLibrary = MeshLibrary.new()
 
@@ -95,7 +96,9 @@ func _init_materials_and_mesh_lib() -> void:
 	materials["oak_leaves"] = _create_material("res://oak_leaves.png", true, Color("4da839"), true)
 	materials["water"] = _create_water_material()
 
-	for id in [0, 1, 2, 3, 4, 5, 6, 8]:
+	materials["workbench"] = _create_material("res://icon_workbench.png", false)
+	materials["torch"] = _create_material("res://torch.png", false, Color.WHITE, true)
+	for id in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]:
 		mesh_library.create_item(id)
 		var box_mesh := BoxMesh.new()
 		box_mesh.size = Vector3(1, 1, 1)
@@ -108,7 +111,8 @@ func _init_materials_and_mesh_lib() -> void:
 			4: mat = materials["glass"]
 			5: mat = materials["oak_log"]
 			6: mat = materials["oak_leaves"]
-			7: mat = materials["oak_planks"]
+			7: mat = materials["torch"]
+			9: mat = materials["workbench"]
 			8: mat = materials["water"]
 		box_mesh.material = mat
 		mesh_library.set_item_mesh(id, box_mesh)
@@ -166,27 +170,33 @@ func _process(_delta: float) -> void:
 		current_player_chunk = p_chunk
 		update_chunks(p_chunk)
 
-	var player_chunk = Vector2(floor(player.global_position.x / CHUNK_SIZE), floor(player.global_position.z / CHUNK_SIZE))
-	for chunk_pos in loaded_chunks.keys():
-		if player_chunk.distance_to(Vector2(chunk_pos)) > RENDER_DISTANCE + 2:
-			_save_chunk(chunk_pos)
-			unload_chunk(chunk_pos)
-			break
+	if not unload_queue.is_empty():
+		var old := unload_queue.pop_back() as Vector2i
+		if dirty_chunks.has(old):
+			_save_chunk(old)
+		if not dirty_chunks.has(old):
+			unload_chunk(old)
 
-	if not is_generating and chunk_queue.size() > 0:
-		chunk_queue.sort_custom(func(a, b): return Vector2(a).distance_squared_to(Vector2(current_player_chunk)) < Vector2(b).distance_squared_to(Vector2(current_player_chunk)))
-		var next_chunk = chunk_queue.pop_front()
-		generate_chunk(next_chunk)
+	if not is_generating and not chunk_queue.is_empty():
+		generate_chunk(chunk_queue.pop_back())
 
 	if chunk_queue.is_empty() and not is_generating and player.is_loading and loaded_chunks.size() > 0:
 		player.finish_loading()
 
 func update_chunks(p_chunk: Vector2i) -> void:
+	# Rebuild queues only on crossing a chunk boundary, dropping stale requests.
+	chunk_queue.clear()
+	unload_queue.clear()
+	for pos in loaded_chunks:
+		if p_chunk.distance_squared_to(pos) > (RENDER_DISTANCE + 2) ** 2:
+			unload_queue.append(pos)
 	for x in range(-RENDER_DISTANCE, RENDER_DISTANCE + 1):
-		for y in range(-RENDER_DISTANCE, RENDER_DISTANCE + 1):
-			var chunk_pos = p_chunk + Vector2i(x, y)
-			if not loaded_chunks.has(chunk_pos) and not chunk_queue.has(chunk_pos):
-				chunk_queue.append(chunk_pos)
+		for z in range(-RENDER_DISTANCE, RENDER_DISTANCE + 1):
+			var pos := p_chunk + Vector2i(x, z)
+			if not loaded_chunks.has(pos):
+				chunk_queue.append(pos)
+	chunk_queue.sort_custom(func(a: Vector2i, b: Vector2i):
+		return a.distance_squared_to(p_chunk) > b.distance_squared_to(p_chunk))
 
 func get_block_id(global_pos: Vector3) -> int:
 	# Если проверяем коллизию ниже нулевого уровня мира - считаем, что там твердый блок (Бедрок)
@@ -234,136 +244,74 @@ func set_block_id(global_pos: Vector3, block_id: int) -> void:
 	var lz: int = gz - cz * CHUNK_SIZE
 
 	var idx: int = lx + gy * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+	if chunk_data[idx] == block_id:
+		return
 	chunk_data[idx] = block_id
-
+	dirty_chunks[chunk_pos] = true
+	# Each mesh owns its boundary faces even when its neighbor is unloaded.
+	# No other chunk's geometry depends on the changed cell.
 	build_chunk_mesh(chunk_pos)
 
-	if lx == 0 and loaded_chunks.has(chunk_pos + Vector2i(-1, 0)):
-		build_chunk_mesh(chunk_pos + Vector2i(-1, 0))
-	elif lx == CHUNK_SIZE - 1 and loaded_chunks.has(chunk_pos + Vector2i(1, 0)):
-		build_chunk_mesh(chunk_pos + Vector2i(1, 0))
-	if lz == 0 and loaded_chunks.has(chunk_pos + Vector2i(0, -1)):
-		build_chunk_mesh(chunk_pos + Vector2i(0, -1))
-	elif lz == CHUNK_SIZE - 1 and loaded_chunks.has(chunk_pos + Vector2i(0, 1)):
-		build_chunk_mesh(chunk_pos + Vector2i(0, 1))
-
-const DIRS = [
-	Vector3i(1, 0, 0),
-	Vector3i(-1, 0, 0),
-	Vector3i(0, 1, 0),
-	Vector3i(0, -1, 0),
-	Vector3i(0, 0, 1),
-	Vector3i(0, 0, -1)
+const FACE_NORMALS = [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.BACK, Vector3.FORWARD]
+const FACE_OFFSETS = [
+	[Vector3(1,1,1), Vector3(1,1,0), Vector3(1,0,0), Vector3(1,0,1)],
+	[Vector3(0,1,0), Vector3(0,1,1), Vector3(0,0,1), Vector3(0,0,0)],
+	[Vector3(0,1,0), Vector3(1,1,0), Vector3(1,1,1), Vector3(0,1,1)],
+	[Vector3(0,0,1), Vector3(1,0,1), Vector3(1,0,0), Vector3(0,0,0)],
+	[Vector3(0,1,1), Vector3(1,1,1), Vector3(1,0,1), Vector3(0,0,1)],
+	[Vector3(1,1,0), Vector3(0,1,0), Vector3(0,0,0), Vector3(1,0,0)]
 ]
+const Z_STRIDE = CHUNK_SIZE * CHUNK_HEIGHT
 
 func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 	if not loaded_chunks.has(chunk_pos):
 		return
-
-	var chunk_data: Array = loaded_chunks[chunk_pos]
-
-	if chunk_meshes.has(chunk_pos):
-		chunk_meshes[chunk_pos].queue_free()
-		chunk_meshes.erase(chunk_pos)
-
-	var st_dict: Dictionary = {}
-	var vert_count_dict: Dictionary = {}
-
+	var cells: Array = loaded_chunks[chunk_pos]
+	var surfaces := {}
+	var counts := {}
 	for z in range(CHUNK_SIZE):
 		for y in range(CHUNK_HEIGHT):
+			var row := y * CHUNK_SIZE + z * Z_STRIDE
 			for x in range(CHUNK_SIZE):
-				var idx: int = x + y * CHUNK_SIZE + z * CHUNK_SIZE * CHUNK_HEIGHT
-				var block_id: int = chunk_data[idx]
-				if block_id == -1:
+				var i := row + x
+				var id: int = cells[i]
+				if id == -1:
 					continue
+				# Flat-index tests avoid vector arithmetic and allocations in solid terrain.
+				var faces := 0
+				if x == CHUNK_SIZE - 1 or cells[i + 1] == -1: faces |= 1
+				if x == 0 or cells[i - 1] == -1: faces |= 2
+				if y == CHUNK_HEIGHT - 1 or cells[i + CHUNK_SIZE] == -1: faces |= 4
+				if y == 0 or cells[i - CHUNK_SIZE] == -1: faces |= 8
+				if z == CHUNK_SIZE - 1 or cells[i + Z_STRIDE] == -1: faces |= 16
+				if z == 0 or cells[i - Z_STRIDE] == -1: faces |= 32
+				if faces == 0:
+					continue
+				var origin := Vector3(x, y, z)
+				for face in range(6):
+					if faces & (1 << face):
+						var side := 0 if face == 2 else (1 if face == 3 else 2)
+						_add_quad(surfaces, counts, _get_face_material(id, side), origin, face)
 
-				var fx: float = float(x)
-				var fy: float = float(y)
-				var fz: float = float(z)
-
-				for dir in DIRS:
-					var nx: int = x + dir.x
-					var ny: int = y + dir.y
-					var nz: int = z + dir.z
-
-					var is_empty: bool = (
-						nx < 0 or nx >= CHUNK_SIZE or
-						ny < 0 or ny >= CHUNK_HEIGHT or
-						nz < 0 or nz >= CHUNK_SIZE or
-						chunk_data[nx + ny * CHUNK_SIZE + nz * CHUNK_SIZE * CHUNK_HEIGHT] == -1
-					)
-
-					if not is_empty:
-						continue
-
-					var normal := Vector3(dir)
-					var verts: Array = []
-					var face_type: int = 2
-
-					if dir == Vector3i(1, 0, 0): # +X
-						verts = [
-							Vector3(fx + 1.0, fy + 1.0, fz + 1.0),
-							Vector3(fx + 1.0, fy + 1.0, fz),
-							Vector3(fx + 1.0, fy, fz),
-							Vector3(fx + 1.0, fy, fz + 1.0)
-						]
-					elif dir == Vector3i(-1, 0, 0): # -X
-						verts = [
-							Vector3(fx, fy + 1.0, fz),
-							Vector3(fx, fy + 1.0, fz + 1.0),
-							Vector3(fx, fy, fz + 1.0),
-							Vector3(fx, fy, fz)
-						]
-					elif dir == Vector3i(0, 1, 0): # +Y
-						face_type = 0
-						verts = [
-							Vector3(fx, fy + 1.0, fz),
-							Vector3(fx + 1.0, fy + 1.0, fz),
-							Vector3(fx + 1.0, fy + 1.0, fz + 1.0),
-							Vector3(fx, fy + 1.0, fz + 1.0)
-						]
-					elif dir == Vector3i(0, -1, 0): # -Y
-						face_type = 1
-						verts = [
-							Vector3(fx, fy, fz + 1.0),
-							Vector3(fx + 1.0, fy, fz + 1.0),
-							Vector3(fx + 1.0, fy, fz),
-							Vector3(fx, fy, fz)
-						]
-					elif dir == Vector3i(0, 0, 1): # +Z
-						verts = [
-							Vector3(fx, fy + 1.0, fz + 1.0),
-							Vector3(fx + 1.0, fy + 1.0, fz + 1.0),
-							Vector3(fx + 1.0, fy, fz + 1.0),
-							Vector3(fx, fy, fz + 1.0)
-						]
-					elif dir == Vector3i(0, 0, -1): # -Z
-						verts = [
-							Vector3(fx + 1.0, fy + 1.0, fz),
-							Vector3(fx, fy + 1.0, fz),
-							Vector3(fx, fy, fz),
-							Vector3(fx + 1.0, fy, fz)
-						]
-
-					var mat: Material = _get_face_material(block_id, face_type)
-					_add_quad(st_dict, vert_count_dict, mat, normal, verts)
-
-	if st_dict.is_empty():
+	var instance := chunk_meshes.get(chunk_pos) as MeshInstance3D
+	if surfaces.is_empty():
+		if instance:
+			instance.queue_free()
+			chunk_meshes.erase(chunk_pos)
 		return
-
 	var mesh := ArrayMesh.new()
-	for mat in st_dict:
-		var st: SurfaceTool = st_dict[mat]
-		st.set_material(mat)
-		st.commit(mesh)
+	for mat in surfaces:
+		var surface: SurfaceTool = surfaces[mat]
+		surface.set_material(mat)
+		surface.commit(mesh)
+	if not instance:
+		instance = MeshInstance3D.new()
+		instance.position = Vector3(chunk_pos.x * CHUNK_SIZE, 0, chunk_pos.y * CHUNK_SIZE)
+		add_child(instance)
+		chunk_meshes[chunk_pos] = instance
+	instance.mesh = mesh
 
-	var mesh_inst := MeshInstance3D.new()
-	mesh_inst.mesh = mesh
-	mesh_inst.position = Vector3(chunk_pos.x * CHUNK_SIZE, 0, chunk_pos.y * CHUNK_SIZE)
-	add_child(mesh_inst)
-	chunk_meshes[chunk_pos] = mesh_inst
-
-func _add_quad(st_dict: Dictionary, vert_count_dict: Dictionary, mat: Material, normal: Vector3, verts: Array) -> void:
+func _add_quad(st_dict: Dictionary, vert_count_dict: Dictionary, mat: Material, origin: Vector3, face: int) -> void:
 	if not st_dict.has(mat):
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -373,11 +321,12 @@ func _add_quad(st_dict: Dictionary, vert_count_dict: Dictionary, mat: Material, 
 	var st: SurfaceTool = st_dict[mat]
 	var vc: int = vert_count_dict[mat]
 
-	st.set_normal(normal)
-	st.set_uv(Vector2(0, 0)); st.add_vertex(verts[0])
-	st.set_uv(Vector2(1, 0)); st.add_vertex(verts[1])
-	st.set_uv(Vector2(1, 1)); st.add_vertex(verts[2])
-	st.set_uv(Vector2(0, 1)); st.add_vertex(verts[3])
+	var verts: Array = FACE_OFFSETS[face]
+	st.set_normal(FACE_NORMALS[face])
+	st.set_uv(Vector2(0, 0)); st.add_vertex(origin + verts[0])
+	st.set_uv(Vector2(1, 0)); st.add_vertex(origin + verts[1])
+	st.set_uv(Vector2(1, 1)); st.add_vertex(origin + verts[2])
+	st.set_uv(Vector2(0, 1)); st.add_vertex(origin + verts[3])
 
 	st.add_index(vc + 0); st.add_index(vc + 1); st.add_index(vc + 2)
 	st.add_index(vc + 0); st.add_index(vc + 2); st.add_index(vc + 3)
@@ -404,6 +353,10 @@ func _get_face_material(block_id: int, face_idx: int) -> Material:
 			return materials["oak_log"]
 		6:
 			return materials["oak_leaves"]
+		7:
+			return materials["torch"]
+		9:
+			return materials["workbench"]
 		8:
 			return materials["water"]
 		_:
@@ -483,6 +436,7 @@ func generate_chunk(chunk_pos: Vector2i) -> void:
 	var chunk_data: Array[int] = _calculate_chunk_data(chunk_pos)
 	loaded_chunks[chunk_pos] = chunk_data
 	build_chunk_mesh(chunk_pos)
+	dirty_chunks[chunk_pos] = true
 	_save_chunk(chunk_pos)
 
 	is_generating = false
@@ -507,6 +461,11 @@ func _save_chunk(chunk_pos: Vector2) -> void:
 	var file := FileAccess.open(_get_chunk_path(chunk_pos), FileAccess.WRITE)
 	if file:
 		file.store_var(loaded_chunks[c_pos])
+		file.flush()
+		if file.get_error() == OK:
+			dirty_chunks.erase(c_pos)
+			return
+	push_error("Unable to save chunk %s" % c_pos)
 
 func _load_chunk(chunk_pos: Vector2) -> bool:
 	var path := _get_chunk_path(chunk_pos)
@@ -525,7 +484,7 @@ func _load_chunk(chunk_pos: Vector2) -> bool:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		for chunk_pos in active_chunks.keys():
+		for chunk_pos in dirty_chunks.keys():
 			_save_chunk(chunk_pos)
 		get_tree().quit()
 
