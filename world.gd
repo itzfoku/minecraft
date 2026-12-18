@@ -3,10 +3,12 @@ extends Node3D
 const CHUNK_SIZE: int = 16
 const CHUNK_HEIGHT: int = 64
 const RENDER_DISTANCE: int = 3
+const WORLD_SEED_PATH: String = "user://saves/world_seed.dat"
 
 @onready var player: CharacterBody3D = $Player
 var noise = FastNoiseLite.new()
 var cave_noise = FastNoiseLite.new()
+var world_seed: int = 0
 
 var loaded_chunks: Dictionary = {} # Vector2i -> Array[int]
 var active_chunks: Dictionary = loaded_chunks
@@ -23,21 +25,61 @@ func _ready() -> void:
 	get_viewport().use_taa = false
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 
-	var dir := DirAccess.open("user://")
-	if dir and not dir.dir_exists("saves"):
-		dir.make_dir("saves")
+	if not _initialize_world_seed():
+		# Do not generate or save chunks if the seed cannot be persisted.
+		push_error("Could not load or save the world seed.")
+		set_process(false)
+		get_tree().quit(1)
+		return
 
 	_init_materials_and_mesh_lib()
 
 	noise.noise_type = FastNoiseLite.TYPE_PERLIN
-	noise.seed = randi()
+	noise.seed = world_seed
 	noise.frequency = 0.025
 
 	cave_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	cave_noise.seed = randi()
+	cave_noise.seed = world_seed ^ 0x45D9F3B
 	cave_noise.frequency = 0.04
 
 	_setup_environment_and_sun()
+
+func _initialize_world_seed() -> bool:
+	var dir := DirAccess.open("user://")
+	if dir == null:
+		return false
+	if not dir.dir_exists("saves") and dir.make_dir("saves") != OK:
+		return false
+
+	if FileAccess.file_exists(WORLD_SEED_PATH):
+		var file := FileAccess.open(WORLD_SEED_PATH, FileAccess.READ)
+		if file == null or file.get_length() != 4:
+			return false
+		world_seed = file.get_32()
+		return file.get_error() == OK and world_seed <= 0x7FFFFFFF
+
+	# Older saves lack seed metadata: preserve their chunks, but warn
+	# that a new seed cannot undo terrain seams already present.
+	var saves_dir := DirAccess.open("user://saves")
+	if saves_dir == null:
+		return false
+	for name in saves_dir.get_files():
+		if name.begins_with("chunk_") and name.ends_with(".dat"):
+			push_warning("Legacy chunks have no recorded seed. Existing chunks are preserved; newly generated terrain may differ at their edges.")
+			break
+
+	world_seed = randi() & 0x7FFFFFFF
+	var temp_path := WORLD_SEED_PATH + ".tmp"
+	var file := FileAccess.open(temp_path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_32(world_seed)
+	file.flush()
+	var write_error := file.get_error()
+	file.close()
+	if write_error != OK:
+		return false
+	return DirAccess.rename_absolute(temp_path, WORLD_SEED_PATH) == OK
 
 func _init_materials_and_mesh_lib() -> void:
 	var shape := BoxShape3D.new()
@@ -372,6 +414,11 @@ func _calculate_chunk_data(chunk_pos: Vector2i) -> Array[int]:
 	chunk_data.resize(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE)
 	chunk_data.fill(-1)
 
+	# Use a local RNG so the same chunk has the same trees regardless
+	# of when it is explored or which other chunks were generated first.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(chunk_pos.x, world_seed, chunk_pos.y))
+
 	var sea_level: int = 24
 	var base_height: int = 28
 
@@ -389,8 +436,8 @@ func _calculate_chunk_data(chunk_pos: Vector2i) -> Array[int]:
 			var top_idx = lx + surface_y * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
 			chunk_data[top_idx] = 0
 
-			if surface_y >= sea_level and randf() < 0.015:
-				_build_tree_in_chunk(chunk_data, lx, surface_y + 1, lz)
+			if surface_y >= sea_level and rng.randf() < 0.015:
+				_build_tree_in_chunk(chunk_data, lx, surface_y + 1, lz, rng)
 
 			for y in range(maxi(0, surface_y - 2), surface_y):
 				var didx = lx + y * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
@@ -402,8 +449,8 @@ func _calculate_chunk_data(chunk_pos: Vector2i) -> Array[int]:
 
 	return chunk_data
 
-func _build_tree_in_chunk(chunk_data: Array[int], tx: int, ty: int, tz: int) -> void:
-	var height = randi_range(4, 5)
+func _build_tree_in_chunk(chunk_data: Array[int], tx: int, ty: int, tz: int, rng: RandomNumberGenerator) -> void:
+	var height = rng.randi_range(4, 5)
 
 	for y in range(height):
 		var cy = ty + y
@@ -414,7 +461,7 @@ func _build_tree_in_chunk(chunk_data: Array[int], tx: int, ty: int, tz: int) -> 
 	for dx in range(-2, 3):
 		for dy in range(height - 2, height + 1):
 			for dz in range(-2, 3):
-				if abs(dx) == 2 and abs(dz) == 2 and (dy == height or randf() < 0.5):
+				if abs(dx) == 2 and abs(dz) == 2 and (dy == height or rng.randf() < 0.5):
 					continue
 				if dx == 0 and dz == 0 and dy < height:
 					continue
