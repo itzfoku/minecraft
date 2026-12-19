@@ -3,62 +3,132 @@
 ## Game concept
 
 **Title:** Voxel Sandbox Prototype (`forcsidkmaybefinal`)  
-**Genre:** 3D First-Person Voxel Sandbox (Godot 4.7)
+**Genre:** 3D first-person voxel sandbox  
+**Engine:** Godot 4.7 · GDScript (tested with Godot 4.8)  
+**Status:** Playable prototype · December 2026
 
-The player explores a procedurally generated 3D voxel world with rolling terrain, trees, and water, mining blocks and placing new ones from a hotbar to reshape the environment. They collect dropped block items and manage them in an inventory and crafting interface to gather materials and build structures.
+Explore a procedurally generated world of hills, trees and water, collect resources, craft building materials and reshape the terrain. The project uses its own voxel generation, chunk meshing, player collision, inventory interface and blocky character model.
 
-## Inventory and explorer update
+## Getting started
 
-Open the pack with E or Tab. Left-click picks up, merges or swaps stacks. Right-click takes the larger half or places one item. Shift + left-click moves items between the backpack and the hotbar. Close with E, Tab or Esc. If a held stack cannot fit, free a slot before closing.
+1. Clone the repository or [download the main branch as a ZIP](https://github.com/itzfoku/minecraft/archive/refs/heads/main.zip).
+2. Open Godot 4.7 or a compatible newer version and import `project.godot`.
+3. Press **F5** to run the main scene (`world.tscn`).
 
-Craft one log into four planks. Arrange four planks in a square to make a workbench. Place it and right-click for the larger grid. Logs retain ID 5, including previously saved blocks. New workbenches use ID 9. Inventory contents are still session-only.
+No additional plugins are required.
 
-The blocky field-worker preview follows the pointer while the pack is open. Its olive sleeve, tan cuff and bare hand also appear in first-person view with the selected item. The compact parchment-colored pack uses square inset slots and a separate dark gameplay hotbar. Drops now sample voxel terrain to land. Each chunk owns its boundary faces, so edits rebuild only the affected mesh.
+## Controls
 
-## First semester snapshot
+| Input | Action |
+| --- | --- |
+| W / A / S / D | Move |
+| Mouse | Look around |
+| Space | Jump / swim upward |
+| Ctrl or double-tap W | Sprint |
+| Shift | Sneak |
+| Left mouse button | Break a block |
+| Right mouse button | Place the selected block / open a workbench |
+| 1–9 or mouse wheel | Select a hotbar slot |
+| E / Tab | Open or close the inventory |
+| Esc | Close the inventory or toggle mouse capture |
 
-The checklist, screenshots, code walkthrough and roadmap below describe the earlier prototype.
+### Inventory and crafting
 
-- [x] **Procedural chunk world generation (`world.gd`):** Generates 16x64x16 voxel chunks around the player using `FastNoiseLite` Perlin terrain height, oak trees (`_build_tree_in_chunk`), water below sea level (`y = 24`), face-culled `ArrayMesh` geometry, and chunk saving/loading to `user://saves/`.
-- [x] **First-person movement & custom AABB voxel physics (`player.gd`):** Supports walking, sprinting (`Ctrl` or double-tap `W` with FOV transition), jumping, view bobbing, sneak height interpolation (`1.8` to `1.5`), sneak edge-holding to prevent walking off ledges, ceiling head-clearance checks, strict Y-axis snapping, and anti-void recovery teleport.
-- [x] **Block targeting, breaking, placing & viewmodel (`player.gd`):** Uses a 5-block voxel raycast (`raycast_voxel`) with a wireframe `SelectionBox` outline, LMB block breaking, RMB block placement with player AABB overlap checks, and a procedural pixel-textured Steve arm (`setup_viewmodel`) with a tweened swing animation (`swing_hand`).
-- [ ] **Water & swimming (partial):** Detecting water block ID `8` at player height, reduced water gravity, slower swim speed, and upward swimming with Jump work in `player.gd`; flowing fluid simulation, underwater tinting, and oxygen mechanics are not implemented yet.
-- [ ] **Inventory, hotbar & crafting UI (partial):** The 9-slot hotbar (`1`–`9` / mouse wheel), 27-slot inventory (`E` / `Tab`), slot swapping, and a single 2x2 crafting recipe (4 blocks of ID `4` into ID `5`) work in `player.gd`; the 3x3 workbench grid opens on right-clicking block ID `5`, but `_check_workbench_recipe()` is empty (`pass`) and the 3D `SkinViewport` preview uses a placeholder capsule-and-box figure.
-- [ ] **Item drops & chunk collision (partial):** Breaking blocks spawns rotating, bobbing 3D drops (`item_drop.gd`) with impulse, a 0.5 s pickup delay, and magnetic flight toward the player inside an `Area3D` radius (`1.5`), but `world.gd` chunk meshes do not generate `StaticBody3D` colliders, so drops cannot rest on terrain via `move_and_slide()`.
-- [ ] **Torches & audio effects (partial):** `_spawn_torch_light()` and `_play_sfx()` exist in `player.gd` and torches (ID `7`) are in the starting hotbar, but placing a torch does not trigger `_spawn_torch_light()`, ID `7` falls back to stone in `world.gd`, and `grass_step.ogg` / `stone_step.ogg` are invalid placeholder files (`valid=false`).
-- [ ] **Underground cave generation:** `cave_noise` is initialized in `world.gd`, but is not yet called inside `_calculate_chunk_data()` to carve caves.
-- [ ] **Day/night cycle, survival stats & mobs:** Dynamic sun rotation, player health/hunger/fall damage, and entities/mobs are not yet implemented.
-- [ ] **Main menu, pause menu & settings:** Title screen, pause menu, and configurable graphics/controls UI remain to be built.
+The redesigned inventory uses a compact, light parchment-colored panel, square recessed slots, a dark gameplay hotbar, item icons, stack counts and hover highlights.
+
+- **Left-click:** pick up, place, merge or swap stacks.
+- **Right-click:** pick up the larger half of a stack or place one item at a time.
+- **Shift + left-click:** quickly transfer items between the backpack and hotbar.
+- The inventory has **27 backpack slots**, **9 hotbar slots** and a maximum stack size of **64**.
+- When closing the inventory, held items and crafting ingredients are returned to available storage. If a held item cannot fit, the inventory stays open; leftover crafting ingredients remain in their grid until space is available.
+- The original blocky explorer preview follows the mouse pointer and animates while the inventory is open. It has olive clothing, tan cuffs and a bare hand. The matching first-person arm shows the selected item, sways during movement and animates when breaking or placing blocks.
+
+| Recipe | Result |
+| --- | --- |
+| 1 log | 4 planks |
+| 4 planks arranged in a 2×2 square | 1 workbench |
+
+Place a workbench and right-click it to access the 3×3 grid. Both grids support the current recipes. More recipes and tools are planned.
+
+## Current progress
+
+- [x] **Procedural world:** 16×64×16 voxel chunks generated with Perlin noise, rolling terrain, vegetation and water below sea level.
+- [x] **Persistent world seed:** `world_seed.dat` stores the seed between sessions. Coordinate-seeded random generation keeps new chunks and trees consistent regardless of exploration order.
+- [x] **Chunk streaming and saving:** nearby chunks load in distance order; modified chunks are saved when unloaded or on normal window closure. Existing chunk saves are preserved.
+- [x] **First-person movement:** custom AABB voxel collision, walking, jumping, sprinting, crouching, camera bobbing and sprint FOV transition.
+- [x] **Block interaction:** target highlighting within five blocks, breaking, placing and player-overlap checks.
+- [x] **Inventory and hotbar:** redesigned UI, stack splitting, merging, swapping, quick transfer and held-item display.
+- [x] **Basic crafting:** functional 2×2 and 3×3 crafting grids with log-to-planks and workbench recipes. Workbenches use block ID `9`, separate from logs (ID `5`).
+- [x] **Avatar and viewmodel:** original procedural blocky character, cursor-following head movement, idle animation, matching first-person hand and swing animation.
+- [x] **Item drops:** rotating 3D pickups, terrain-aware landing, falling when support is removed, magnetic pickup and inventory capacity checks.
+- [x] **Performance optimization:** flat-index face checks, mesh instance reuse, single-chunk rebuilds, chunk queues updated on chunk crossings, and disabled portrait rendering while the inventory is closed.
+- [ ] **Water simulation (partial):** basic swimming and water gravity work; flowing water, underwater effects and oxygen are still missing.
+- [ ] **Player/inventory persistence:** world blocks and seed are saved, but inventory contents and player progress are still session-only.
+- [ ] **Lighting and sound:** torch block material exists, but dynamic torch lighting and valid footstep audio are still needed.
+- [ ] **Caves, biomes, day/night, survival, creatures and menus:** planned.
+
+## Performance
+
+Measurements from the chunk optimization update, comparing the previous and optimized code on the same headless Linux/Godot 4.8 environment. The values are approximate median CPU times for repeated block edits.
+
+| Block edit | Before | After | Improvement |
+| --- | ---: | ---: | ---: |
+| Inside a chunk | 13.2 ms | 5.4 ms | 2.4× |
+| At a chunk corner | 41.9 ms | 5.4 ms | 7.8× |
+
+Each chunk creates its own boundary faces; a block edit rebuilds only that chunk, and the existing mesh node is reused. The trade-off is that hidden faces along shared chunk boundaries are not removed yet.
+
+The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS or verify the final visual appearance.
 
 ## Prototype screenshots
 
-![First-person exploration and voxel terrain view](screenshot_1.jpg)
-*Caption: First-person view overlooking procedurally generated grass terrain and oak trees, showing the center crosshair, the Steve arm viewmodel, and the bottom 9-slot hotbar.*
+These images show the **original first-semester prototype**, before the redesigned inventory and avatar. They are kept for historical comparison; new graphical screenshots have not been captured yet.
 
-![Inventory and crafting interface view](screenshot_2.jpg)
-*Caption: In-game inventory screen (`E` / `Tab`) open above mined terrain blocks, showing the 27-slot inventory, 9-slot hotbar, 2x2 crafting grid with result slot, and placeholder 3D character preview.*
+![First-person exploration in the earlier prototype](screenshot_1.jpg)
+
+*Earlier terrain, first-person view and hotbar.*
+
+![Earlier inventory and crafting screen](screenshot_2.jpg)
+
+*Original inventory layout and placeholder character model.*
 
 ## How one feature works
 
-**Feature:** Block Targeting, Breaking/Placing, and Arm Swing Animation  
-**Files & Controlling Code:** `player.gd` (`raycast_voxel()`, `_create_selection_box()`, `_unhandled_input()`, `_overlaps_player_aabb()`, `swing_hand()`) and `world.gd` (`get_block_id()`, `set_block_id()`, `build_chunk_mesh()`).
+**Feature:** Block targeting, breaking/placing and arm animation  
+**Files:** `player.gd` (`raycast_voxel()`, `_unhandled_input()`, `swing_hand()`), `world.gd` (`set_block_id()`, `build_chunk_mesh()`), `item_drop.gd`.
 
-- **What triggers it:** Every frame in `_process()`, `raycast_voxel(5.0)` runs from the player camera to update the target highlight. Pressing the Left Mouse Button (`MOUSE_BUTTON_LEFT`) or Right Mouse Button (`MOUSE_BUTTON_RIGHT`) while the mouse is captured (`Input.MOUSE_MODE_CAPTURED`) triggers block breaking or placement inside `_unhandled_input()`.
-- **How it works:**
-  1. `raycast_voxel(5.0)` steps forward along `-camera.global_transform.basis.z.normalized()` in increments of `step_size = 0.05` units up to `5.0` units, converting each sample point into integer voxel coordinates (`floor`) and calling `world.get_block_id()`. When it hits a block that is neither air (`-1`) nor water (`8`), it returns a dictionary with `hit: true`, `block_pos`, `place_pos` (`prev_pos`), `normal`, and `id`.
-  2. `_process()` moves the wireframe `SelectionBox` (`MeshInstance3D`) to `Vector3(hit_res.block_pos) + Vector3(0.5, 0.5, 0.5)` when `hit` is true, or hides it otherwise.
-  3. On **LMB**, if `target_pos.y >= 0` and the block is breakable, `world.set_block_id(Vector3(target_pos), -1)` clears the block and rebuilds the chunk mesh (plus neighbor chunks if on a chunk boundary), `swing_hand()` runs, and an `item_drop.gd` instance spawns at the block center with a random impulse.
-  4. On **RMB**, if the active hotbar item has `id != 0` and `_overlaps_player_aabb(place_grid_pos)` is `false`, `world.set_block_id(Vector3(place_grid_pos), active_item.id)` places the block, decrements the stack, updates the UI, and calls `swing_hand()`.
-  5. `swing_hand()` kills any active `swing_tween`, resets `hand_pivot` (`Node3D`) to `HAND_IDLE_POS` and `HAND_IDLE_ROT`, and tweens `rotation_degrees` to `Vector3(-75.0, -10.0, 10.0)` over `0.08` s before easing back to `HAND_IDLE_ROT` over `0.14` s.
-- **What the player sees:** Aiming at any solid block within 5 blocks highlights it with a black wireframe outline (`SelectionBox`). Left-clicking swings the pixel-textured Steve arm down and across, removes the block, and pops out a small spinning item drop; right-clicking swings the arm and places the currently selected hotbar block onto the aimed face.
-- **Predicted effect of one specific change:** Increasing `step_size` inside `raycast_voxel()` in `player.gd` from `0.05` to `0.8` would cut the maximum loop iterations from `100` down to `6`, slightly lowering per-frame raycast cost, **but** the ray would skip over block corners and thin edges and record inaccurate `prev_pos` values. The player would see the `SelectionBox` jump unpredictably between blocks and placed blocks would sometimes appear misaligned or fail to place against the visible face.
+1. During gameplay, `raycast_voxel(5.0)` samples points along the camera's forward direction at 0.05-unit intervals, converts them to voxel coordinates and checks block IDs. Air and water are skipped.
+2. The hit supplies the targeted block and previous voxel position. The selection outline moves to the hit block, or is hidden if there is no hit.
+3. Left-click removes the selected block, marks its chunk dirty and rebuilds only that chunk's mesh. A dropped item appears and falls using voxel terrain checks.
+4. Right-click opens a workbench if targeted; otherwise it places the selected item in the adjacent space if the player does not overlap it and consumes one item from the active stack.
+5. For a successful break or placement, `swing_hand()` animates both the position and rotation of the camera-relative hand pivot. It moves forward for 0.095 seconds and returns to its idle transform over 0.155 seconds. Movement bobbing, mouse sway and equip motion are handled in the player update.
+
+**Predicted effect of a specific change:** Increasing the ray step size from 0.05 to 0.8 would reduce the maximum number of samples from 100 to 6, though it could skip voxels near corners and produce inaccurate placement positions. A future grid-traversal algorithm could improve raycast efficiency without relying on fixed distance samples.
+
+## Project structure
+
+| File | Responsibility |
+| --- | --- |
+| `project.godot` | Project settings, input actions and startup scene |
+| `world.tscn` | Main world scene |
+| `world.gd` | Seed, procedural generation, streaming, meshing and chunk storage |
+| `player.tscn` / `player.gd` | Player, camera, movement, block interaction and inventory logic |
+| `pack_ui.gd` | Inventory, hotbar, crafting UI and item display |
+| `explorer.gd` | Procedural 3D avatar, first-person arm and animations |
+| `item_drop.gd` | Dropped-item motion, voxel terrain collision and pickup |
 
 ## Semester 2 roadmap
 
 | Feature | Description | Priority |
 | --- | --- | --- |
-| Full Crafting & Workbench Recipes | Implement `_check_workbench_recipe()` and expand `_check_recipe()` in `player.gd` to support shaped and shapeless recipes for planks, tools, torches, and building materials, and align item/block IDs cleanly with `world.gd`. | High |
-| Chunk Colliders & Item Drop Physics | Add `StaticBody3D` collision generation to `build_chunk_mesh()` in `world.gd` (or voxel collision for `item_drop.gd`) so dropped items rest on terrain instead of falling through non-colliding meshes. | High |
-| Cave & Biome World Generation | Use the existing `cave_noise` (`FastNoiseLite`) inside `_calculate_chunk_data()` in `world.gd` to carve underground caves and introduce basic biome variation (stone hills, beaches, forests). | Medium |
-| Dynamic Lighting, Torches & Day/Night Cycle | Connect `_spawn_torch_light()` when placing torches, give block ID `7` a proper torch mesh/material in `world.gd`, and rotate `Sun` with dynamic sky colors over time. | Medium |
-| Audio Polish, Health & Pause/Main Menu | Replace invalid placeholder `.ogg` files with real footstep/block sounds, add player health and fall damage, and build a start/pause menu UI with world management and settings. | Low |
+| Player and inventory saves | Save player position, backpack, hotbar and crafting contents. | High |
+| Crafting expansion | Add tools, building materials and torch recipes with a scalable recipe system. | High |
+| Lighting and audio | Connect functional torch lighting, replace placeholder audio and add meaningful sound feedback. | High |
+| World generation | Implement caves, vary biomes and improve vegetation. | Medium |
+| Rendering and streaming | Cull shared chunk boundary faces, improve raycasting, and profile graphical FPS on actual hardware. | Medium |
+| Game menus | Add a title screen, pause menu, world selection and settings. | Medium |
+| Survival and exploration | Add a day/night cycle, health, environmental challenges and original creatures. | Low |
+
+## Save compatibility
+
+World data is stored in Godot's `user://saves/` directory, including the persistent seed. Older saves created before the seed fix are retained, but their original seed cannot be recovered; newly generated terrain can therefore mismatch their existing borders. No migration deletes saved chunks.
