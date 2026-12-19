@@ -88,6 +88,18 @@ var held_item: Dictionary = {"id": 0, "count": 0}
 var hotbar: Array = []
 var active_hotbar_slot := 0
 var selection_box: MeshInstance3D = null
+const Mining = preload("res://mining.gd")
+const Cracks = preload("res://mining_cracks.gd")
+var mining_overlay: MeshInstance3D
+var mining_armed := false
+var mining_target := Vector3i.ZERO
+var mining_id := -1
+var mining_slot := -1
+var mining_tool := -1
+var mining_progress := 0.0
+var mining_cooldown := 0.0
+var mining_stage := -1
+var mining_swing := 0.0
 
 # Звуки шагов и блоков
 var sfx_footsteps = AudioStreamPlayer.new()
@@ -137,6 +149,8 @@ func _ready() -> void:
 
 	# Программное создание черной рамки SelectionBox и добавление в корень мира
 	selection_box = _create_selection_box()
+	mining_overlay = Cracks.build()
+	selection_box.add_child(mining_overlay)
 	var world_root: Node = get_parent() if get_parent() else get_tree().current_scene
 	if world_root:
 		world_root.add_child.call_deferred(selection_box)
@@ -281,10 +295,15 @@ func _deposit(stack: Dictionary, destinations: Array) -> void:
 				if amount <= 0:
 					continue
 				cell.id = stack.id
+				if Items.is_tool_item(stack.id):
+					cell.durability = Items.durability(stack)
+				else:
+					cell.erase("durability")
 				cell.count += amount
 				stack.count -= amount
 				if stack.count == 0:
 					stack.id = 0
+					stack.erase("durability")
 					return
 
 func slot_click(group: String, index: int, right: bool, quick: bool) -> void:
@@ -305,13 +324,24 @@ func slot_click(group: String, index: int, right: bool, quick: bool) -> void:
 		elif held_item.count == 0:
 			if cell.count > 0:
 				var amount := ceili(cell.count / 2.0) if right else int(cell.count)
-				held_item = {"id": cell.id, "count": amount}
+				held_item = cell.duplicate()
+				held_item.count = amount
 				cell.count -= amount
 				if cell.count == 0:
 					cells[index] = _empty()
 		elif cell.count == 0 or cell.id == held_item.id:
 			var amount := mini(1 if right else held_item.count, Items.stack_limit(held_item.id) - cell.count)
+			if amount <= 0:
+				if not right and Items.is_tool_item(cell.id):
+					cells[index] = held_item
+					held_item = cell
+				_update_inventory_ui()
+				return
 			cell.id = held_item.id
+			if Items.is_tool_item(held_item.id):
+				cell.durability = Items.durability(held_item)
+			else:
+				cell.erase("durability")
 			cell.count += amount
 			held_item.count -= amount
 			if held_item.count == 0:
@@ -349,6 +379,10 @@ func _take_result(quick := false) -> void:
 			if held_item.count + product.count > Items.stack_limit(product.id):
 				return
 			held_item.id = product.id
+			if Items.is_tool_item(product.id):
+				held_item.durability = Items.durability(product)
+			else:
+				held_item.erase("durability")
 			held_item.count += product.count
 		if using_furnace:
 			active_furnace.output[0] = _empty()
@@ -358,6 +392,7 @@ func _take_result(quick := false) -> void:
 					cell.count -= 1
 					if cell.count == 0:
 						cell.id = 0
+						cell.erase("durability")
 		_check_recipe()
 		if not quick:
 			return
@@ -430,6 +465,7 @@ func _pickup_item(item_id: int) -> void:
 	add_to_inventory(item_id)
 
 func _toggle_inventory(bench := false, furnace := false) -> void:
+	_cancel_mining()
 	if is_inventory_open:
 		_deposit(held_item, [hotbar, inventory])
 		if held_item.count > 0:
@@ -458,6 +494,8 @@ func _toggle_inventory(bench := false, furnace := false) -> void:
 	_update_inventory_ui()
 
 func _input(event: InputEvent) -> void:
+	if event.is_action_released("break_block"):
+		_cancel_mining()
 	if is_loading:
 		return
 	var escape: bool = event is InputEventKey and event.pressed and not event.echo and (event.physical_keycode == KEY_ESCAPE or event.keycode == KEY_ESCAPE)
@@ -465,6 +503,7 @@ func _input(event: InputEvent) -> void:
 		if is_inventory_open:
 			_toggle_inventory()
 		else:
+			_cancel_mining()
 			settings_menu.show_pause()
 		get_viewport().set_input_as_handled()
 		return
@@ -485,18 +524,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		mouse_released = false
 		return
 	if event.is_action_pressed("hotbar_previous"):
+		_reset_mining_progress()
 		active_hotbar_slot = (active_hotbar_slot - 1 + 9) % 9
 		_update_inventory_ui()
 	elif event.is_action_pressed("hotbar_next"):
+		_reset_mining_progress()
 		active_hotbar_slot = (active_hotbar_slot + 1) % 9
 		_update_inventory_ui()
 	elif event.is_action_pressed("break_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_break_target()
+		if not event.is_echo():
+			mining_armed = true
 	elif event.is_action_pressed("place_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_place_target()
 	else:
 		for i in range(9):
 			if event.is_action_pressed("hotbar_" + str(i + 1)):
+				_reset_mining_progress()
 				active_hotbar_slot = i
 				_update_inventory_ui()
 				break
@@ -511,33 +554,98 @@ func _unhandled_input(event: InputEvent) -> void:
 		is_sprint_active = false
 		sprint_blocked = false
 
-func _break_target() -> void:
-	var hit_res = raycast_voxel(5.0)
-	if hit_res.hit:
-		var target_pos: Vector3i = hit_res.block_pos
-		if target_pos.y < 0:
-			return # Запрещаем ломать хардкодный пол
-		var broken_id: int = hit_res.id
-		if broken_id != -1 and broken_id != 8 and broken_id != BEDROCK:
-			if world:
-				if broken_id == Items.FURNACE and not world.empty_furnace(target_pos):
-					return
-				world.set_block_id(Vector3(target_pos), -1)
-			swing_hand()
+func _reset_mining_progress() -> void:
+	mining_id = -1
+	mining_progress = 0.0
+	mining_stage = -1
+	mining_swing = 0.0
+	if mining_overlay:
+		mining_overlay.hide()
+	if pack and pack.aim:
+		pack.show_mining(0.0, false)
 
-			var drop_script = preload("res://item_drop.gd")
-			var drop = drop_script.new()
-			drop.block_id = Items.COAL if broken_id == 16 else broken_id
-			if world and "mesh_library" in world:
-				drop.mesh_library = world.mesh_library
-			var root_node = get_tree().current_scene if get_tree().current_scene else get_parent()
-			root_node.add_child(drop)
-			drop.global_position = Vector3(target_pos) + Vector3(0.5, 0.5, 0.5)
-			drop.apply_central_impulse(Vector3(randf_range(-2, 2), 3, randf_range(-2, 2)))
+func _cancel_mining() -> void:
+	if not mining_armed and mining_id == -1 and mining_cooldown <= 0.0:
+		return
+	mining_armed = false
+	mining_cooldown = 0.0
+	_reset_mining_progress()
 
-			_play_sfx(sfx_blocks, snd_grass)
+func _mining_tick(delta: float, hit: Dictionary, pressed: bool) -> void:
+	if not pressed or not world:
+		_cancel_mining()
+		return
+	mining_cooldown = maxf(0.0, mining_cooldown - delta)
+	if not hit.hit or not Mining.breakable(hit.id) or hit.block_pos.y < 0:
+		_reset_mining_progress()
+		return
+	var pos: Vector3i = hit.block_pos
+	var id: int = hit.id
+	var item: Dictionary = hotbar[active_hotbar_slot]
+	var tool: int = item.id if item.count > 0 else 0
+	if mining_id != id or mining_target != pos or mining_slot != active_hotbar_slot or mining_tool != tool:
+		_reset_mining_progress()
+		mining_target = pos
+		mining_id = id
+		mining_slot = active_hotbar_slot
+		mining_tool = tool
+	if mining_cooldown > 0.0:
+		return
+	# Large frame gaps do not award an instant block after a pause/stall.
+	var dt := minf(delta, 0.10)
+	mining_progress = minf(1.0, mining_progress + dt / Mining.seconds(id, tool))
+	mining_swing -= dt
+	if mining_swing <= 0.0:
+		swing_hand()
+		mining_swing = 0.28
+	var stage := mini(Cracks.STAGES - 1, floori(mining_progress * Cracks.STAGES))
+	if stage != mining_stage and mining_overlay:
+		mining_stage = stage
+		mining_overlay.material_override.set_shader_parameter("fractures", Cracks.textures()[stage])
+		mining_overlay.show()
+	pack.show_mining(mining_progress, not Mining.can_harvest(id, tool))
+	if mining_progress >= 1.0:
+		_break_mined_block(pos, id, item)
+		_reset_mining_progress()
+		mining_cooldown = 0.16
+
+func _break_mined_block(pos: Vector3i, id: int, item: Dictionary) -> bool:
+	if not world or not Mining.breakable(id) or pos.y < 0 or world.get_block_id(Vector3(pos)) != id:
+		return false
+	if id == Items.FURNACE and not world.empty_furnace(pos):
+		pack.notify("Сначала освободи печь")
+		return false
+	world.set_block_id(Vector3(pos), -1)
+	# Unloaded chunks report stone, but edits cannot change their contents.
+	if world.get_block_id(Vector3(pos)) != -1:
+		return false
+	var tool: int = item.id if item.count > 0 else 0
+	var drop_id := Mining.drop_id(id, tool)
+	if drop_id >= 0:
+		var drop = preload("res://item_drop.gd").new()
+		drop.block_id = drop_id
+		if "mesh_library" in world:
+			drop.mesh_library = world.mesh_library
+		var root_node = get_tree().current_scene if get_tree().current_scene else get_parent()
+		root_node.add_child(drop)
+		drop.global_position = Vector3(pos) + Vector3(0.5, 0.5, 0.5)
+		drop.apply_central_impulse(Vector3(randf_range(-2, 2), 3, randf_range(-2, 2)))
+	var wear := Mining.wear_cost(id, tool)
+	if wear > 0:
+		var left := Items.durability(item) - wear
+		if left <= 0:
+			item.clear()
+			item.merge(_empty())
+			_update_inventory_ui()
+			pack.notify("Инструмент сломался")
+		else:
+			item.durability = left
+			_update_inventory_ui()
+	_play_sfx(sfx_blocks, snd_stone if id in [2,13,16,17,18,Items.BRICKS,Items.FURNACE] else snd_grass)
+	return true
 
 func _place_target() -> void:
+	_cancel_mining()
 	var hit_res = raycast_voxel(5.0)
 	if hit_res.hit:
 		var target_pos: Vector3i = hit_res.block_pos
@@ -893,6 +1001,7 @@ func _process(delta: float) -> void:
 	# Обновление позиции черной рамки SelectionBox по воксельному рейкасту
 	if selection_box and selection_box.is_inside_tree():
 		var hit_res = raycast_voxel(5.0)
+		_mining_tick(delta, hit_res, mining_armed and Input.is_action_pressed("break_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not mouse_released and not settings_menu.open)
 		if hit_res.hit:
 			var torch: bool = hit_res.id == 7
 			selection_box.scale = Vector3(0.16, 0.625, 0.16) if torch else Vector3.ONE

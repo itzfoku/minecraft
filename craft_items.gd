@@ -16,22 +16,29 @@ const MATERIAL_COLORS := [Color("b68a54"), Color("8d9691"), Color("d2dbd7"), Col
 static var icon_cache := {}
 static var mesh_cache := {}
 
-static func is_tool(id: int) -> bool:
+static func is_tool_item(id: int) -> bool:
 	return id >= FIRST_TOOL and id <= LAST_TOOL
 
 static func is_block(id: int) -> bool:
 	return id >= 0 and id <= 19 or id in [FURNACE, BRICKS]
 
 static func stack_limit(id: int) -> int:
-	return 1 if is_tool(id) else 64
+	return 1 if is_tool_item(id) else 64
 
 static func tool_kind(id: int) -> int:
-	return (id - FIRST_TOOL) % 5 if is_tool(id) else -1
+	return (id - FIRST_TOOL) % 5 if is_tool_item(id) else -1
 
 static func tool_tier(id: int) -> int:
-	if not is_tool(id):
+	if not is_tool_item(id):
 		return 0
 	return [1, 2, 3, 2][(id - FIRST_TOOL) / 5]
+
+static func max_durability(id: int) -> int:
+	return [72, 160, 320, 230][(id - FIRST_TOOL) / 5] if is_tool_item(id) else 0
+
+static func durability(stack: Dictionary) -> int:
+	var id: int = stack.get("id",0)
+	return clampi(int(stack.get("durability",max_durability(id))),0,max_durability(id))
 
 static func name_of(id: int) -> String:
 	match id:
@@ -42,7 +49,7 @@ static func name_of(id: int) -> String:
 		COPPER: return "Медный слиток"
 		FURNACE: return "Печь"
 		BRICKS: return "Каменные кирпичи"
-	if is_tool(id):
+	if is_tool_item(id):
 		return "%s (%s)" % [TOOL_NAMES[tool_kind(id)], MATERIAL_NAMES[(id - FIRST_TOOL) / 5]]
 	return "?"
 
@@ -96,7 +103,7 @@ static func image_for(id: int) -> Image:
 					elif y in [3, 4] and x >= 5 and x <= 10:
 						c = Color("909590")
 				_dot(img, x, y, c.lightened(rng.randf_range(0.0, 0.12)))
-	elif is_tool(id):
+	elif is_tool_item(id):
 		var kind := tool_kind(id)
 		var c: Color = MATERIAL_COLORS[(id - FIRST_TOOL) / 5]
 		var edge: Color = c.darkened(0.30)

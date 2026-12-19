@@ -37,6 +37,8 @@ var prompt: Label
 var hovered: Panel
 var item_name: Label
 var aim: ColorRect
+var mining_meter: ProgressBar
+var mining_warning: Label
 var close_hint: Label
 var name_fade: Tween
 var torch_icon: AtlasTexture = _make_torch_icon()
@@ -131,6 +133,19 @@ func _slot(parent: Node, group: String, index: int, width := SLOT_SIZE) -> Panel
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	slot.set_meta("count", count)
 	slot.set_meta("icon", icon)
+	var gauge := ColorRect.new()
+	gauge.color = Color("252822")
+	gauge.position = Vector2(6,width-7)
+	gauge.size = Vector2(width-12,4)
+	gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.add_child(gauge)
+	var fill := ColorRect.new()
+	fill.size = gauge.size
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gauge.add_child(fill)
+	gauge.hide()
+	slot.set_meta("gauge",gauge)
+	slot.set_meta("gauge_fill",fill)
 	return slot
 
 func _grid(parent: Node, group: String, at: Vector2, cols: int, rows: int) -> GridContainer:
@@ -161,6 +176,20 @@ func setup(owner_player) -> void:
 	aim.size = Vector2(4,4)
 	add_child(aim)
 	aim.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
+	mining_meter = ProgressBar.new()
+	mining_meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mining_meter.max_value = 1.0
+	mining_meter.show_percentage = false
+	mining_meter.add_theme_stylebox_override("background", _style(Color("171c16cc"),Color("a39c81"),1,0))
+	mining_meter.add_theme_stylebox_override("fill", _style(Color("d5bf79"),Color.TRANSPARENT,0,0))
+	mining_meter.size = Vector2(92,7)
+	add_child(mining_meter)
+	mining_meter.hide()
+	mining_warning = _text(self,"Нужен подходящий инструмент",Vector2.ZERO,13,Color("ffe3ad"))
+	mining_warning.add_theme_color_override("font_outline_color",Color("151a16"))
+	mining_warning.add_theme_constant_override("outline_size",4)
+	mining_warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mining_warning.hide()
 	shade = ColorRect.new()
 	shade.color = Color("050d17a6")
 	add_child(shade)
@@ -231,6 +260,25 @@ func _layout() -> void:
 
 	item_name.position = Vector2(0, bar.position.y - 34)
 	item_name.size.x = extent.x
+	mining_meter.position = Vector2((extent.x - 92.0)*0.5,extent.y*0.5+15.0).round()
+	mining_warning.position = Vector2(0,extent.y*0.5+27.0)
+	mining_warning.size.x = extent.x
+
+func show_mining(progress: float, wrong_tool: bool) -> void:
+	var visible: bool = progress > 0.0 and not player.is_inventory_open
+	mining_meter.visible = visible
+	mining_meter.value = progress
+	mining_warning.visible = visible and wrong_tool
+
+func notify(message: String) -> void:
+	if name_fade:
+		name_fade.kill()
+	item_name.visible = not player.is_inventory_open
+	item_name.text = message
+	item_name.modulate.a = 1.0
+	name_fade = create_tween()
+	name_fade.tween_interval(1.8)
+	name_fade.tween_property(item_name,"modulate:a",0.0,0.35)
 
 func announce(id: int) -> void:
 	if name_fade:
@@ -238,6 +286,8 @@ func announce(id: int) -> void:
 	item_name.visible = id > 0 and not player.is_inventory_open and player.settings.values.show_hotbar
 	if item_name.visible:
 		item_name.text = _item_name(id)
+		if Items.is_tool_item(id):
+			item_name.text += "  %d / %d" % [Items.durability(player.hotbar[player.active_hotbar_slot]),Items.max_durability(id)]
 		item_name.modulate.a = 1.0
 		name_fade = create_tween()
 		name_fade.tween_interval(1.1)
@@ -245,6 +295,7 @@ func announce(id: int) -> void:
 
 func show_pack(open: bool, bench: bool, furnace := false) -> void:
 	hovered = null
+	show_mining(0.0,false)
 	shade.visible = open
 	item_name.hide()
 	bar.visible = not open and player.settings.values.show_hotbar
@@ -298,7 +349,10 @@ func _hint() -> void:
 	if hovered:
 		var item: Dictionary = hovered.get_meta("item", {})
 		if item.get("count", 0) > 0:
-			prompt.text = "%s  × %d" % [_item_name(item.id), item.count]
+			if Items.is_tool_item(item.id):
+				prompt.text = "%s  %d/%d" % [_item_name(item.id),Items.durability(item),Items.max_durability(item.id)]
+			else:
+				prompt.text = "%s  × %d" % [_item_name(item.id), item.count]
 
 func _click(event: InputEvent, slot: Panel) -> void:
 	if event is InputEventMouseButton and event.pressed and player.is_inventory_open:
@@ -313,6 +367,13 @@ func _display(slot: Panel, item: Dictionary) -> void:
 	icon.texture = _item_icon(item.id) if item.count > 0 else null
 	icon.modulate = Color("78ab58") if item.id == 6 else Color.WHITE
 	label.text = str(item.count) if item.count > 1 else ""
+	var gauge: ColorRect = slot.get_meta("gauge")
+	var fill: ColorRect = slot.get_meta("gauge_fill")
+	gauge.visible = item.count > 0 and Items.is_tool_item(item.id)
+	if gauge.visible:
+		var fraction := float(Items.durability(item)) / Items.max_durability(item.id)
+		fill.size.x = gauge.size.x * fraction
+		fill.color = Color("d85d45").lerp(Color("94ce65"),fraction)
 	_border(slot)
 
 func refresh() -> void:

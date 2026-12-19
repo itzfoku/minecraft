@@ -26,7 +26,7 @@ No additional plugins are required.
 | Space | Jump (hold to repeat) / swim upward |
 | Ctrl + W or double-tap W | Forward sprint / fast swimming in deep water |
 | Shift | Sneak / descend in water |
-| Left mouse button | Break a block |
+| Hold left mouse button | Mine a block; release to cancel |
 | Right mouse button | Place the selected block / open a workbench or furnace |
 | 1–9 or mouse wheel | Select a hotbar slot |
 | E / Tab | Open or close the inventory |
@@ -85,7 +85,20 @@ The redesigned inventory uses a compact, light parchment-colored panel, square r
 | 4 sand | 2 sandstone |
 | 8 stone around an empty center | 1 furnace |
 
-Place and right-click a workbench to access the 3×3 grid. The 27 recipes include wooden, stone, iron and copper pickaxes, axes, shovels, swords and hoes, with original pixel-art icons and extruded held/drop models. Patterns can be moved within a grid and mirrored horizontally. Click **Рецепты** to browse recipes that fit the active grid and **Заполнить сетку** to transfer ingredients from storage into an empty grid. Shift-click the result to craft as many complete batches as storage permits. Tool durability, mining speed bonuses and combat are not implemented yet.
+Place and right-click a workbench to access the 3×3 grid. The 27 recipes include wooden, stone, iron and copper pickaxes, axes, shovels, swords and hoes, with original pixel-art icons and extruded held/drop models. Patterns can be moved within a grid and mirrored horizontally. Click **Рецепты** to browse recipes that fit the active grid and **Заполнить сетку** to transfer ingredients from storage into an empty grid. Shift-click the result to craft as many complete batches as storage permits. Tools now have durability and material-dependent mining speeds. Combat and farming interactions remain planned.
+
+### Mining and tool progression
+
+Hold the break-block action to mine. The target develops six procedurally generated fracture stages and a progress bar; the arm swings repeatedly. Changing the target or selected item, releasing the action, opening a panel or pausing resets progress. After a completed break there is a short 0.16-second interval before the next block. No drops or durability changes occur until a block is actually removed.
+
+| Tool material | Durability (uses with the correct tool) | Preferred-tool speed multiplier | Harvest tier |
+| --- | ---: | ---: | ---: |
+| Wood | 72 | 2.8× | Stone and coal |
+| Stone | 160 | 4.6× | Iron and copper ore |
+| Copper | 230 | 5.5× | Iron and copper ore |
+| Iron | 320 | 7.3× | Iron and copper ore |
+
+This is the project's own balance. Pickaxes harvest stone, sandstone, masonry, furnaces and ore. Axes speed up wood, shovels speed soil/sand/snow/gravel, hoes clear foliage, and swords can cut foliage. An unsuitable tool can destroy a mineral block slowly but yields no resource; the progress meter warns about this. Bedrock, water and air cannot be mined. Tools consume one durability on correct use, two on other block types (except torches), and break at zero. Durability bars appear in inventory and hotbar; exact condition appears in the inventory hover text. Moving a tool between slots preserves its individual condition. The prototype's starting supplies remain unchanged. Combat, repairs, farming and player/inventory saves are not yet implemented.
 
 ### Furnace
 
@@ -97,7 +110,7 @@ Place the crafted furnace and right-click it. Add sand, a log or ore to the uppe
 - [x] **Persistent world seed:** `world_seed.dat` stores the seed between sessions. Coordinate-seeded random generation keeps new chunks and trees consistent regardless of exploration order.
 - [x] **Chunk streaming and saving:** nearby chunks load in distance order; modified chunks are saved when unloaded or on normal window closure. Existing chunk saves are preserved.
 - [x] **First-person movement:** custom AABB voxel collision with subdivided vertical sweeps, directional sprint and wall cancellation, 1.25-block jumps with held-key repeat, crouch edge protection, low-space crawling, smooth camera motion and sprint FOV. Opening the inventory no longer suspends gravity.
-- [x] **Block interaction:** target highlighting within five blocks, breaking, placing and player-overlap checks.
+- [x] **Block interaction and mining:** target highlighting within five blocks, timed harvesting, six fracture stages, tool requirements and durability, placement and player-overlap checks.
 - [x] **Inventory and hotbar:** redesigned UI, stack splitting, merging, swapping, quick transfer and held-item display.
 - [x] **Crafting and smelting:** 27 recipes, two grid sizes, mirrored/translated patterns, recipe guide and autofill, bulk crafting, 20 tools, furnace storage and original item models.
 - [x] **Avatar and viewmodel:** original procedural blocky character, cursor-following head movement, idle animation, matching first-person hand and swing animation.
@@ -155,6 +168,14 @@ All 47 crafting checks passed, including translated and mirrored recipes, cursor
 godot --headless --path . --script res://tests/crafting_test.gd
 ```
 
+### Mining regression tests
+
+All 33 mining checks passed, covering timing, cancellation, tool tiers, harvest restrictions, durability, slot transfers, completed world edits, furnace protection, unloaded chunks and progress UI state. The 126 previous tests also passed (159 total). These are headless Godot 4.8 tests; rendered fracture appearance and macOS performance still require graphical verification.
+
+```sh
+godot --headless --path . --script res://tests/mining_test.gd
+```
+
 ## Terrain v2 screenshots
 
 Actual generated world views using a debug aerial camera at 1280×720 in the Compatibility renderer.
@@ -196,7 +217,7 @@ Actual earlier in-game captures at 1280×720 from the inventory, torch and setti
 
 1. During gameplay, `raycast_voxel(5.0)` samples points along the camera's forward direction at 0.05-unit intervals, converts them to voxel coordinates and checks block IDs. Air and water are skipped.
 2. The hit supplies the targeted block and previous voxel position. The selection outline moves to the hit block, or is hidden if there is no hit.
-3. Left-click removes the selected block, marks its chunk dirty and rebuilds that chunk's mesh (and a neighboring water edge when needed). A dropped item appears and falls using voxel terrain checks.
+3. Holding the break action accumulates progress using the target's hardness and the selected tool. Upon completion, the block is removed and its chunk is marked dirty and rebuilt (and a neighboring water edge when needed). An eligible resource drops, and the tool loses durability. The drop falls using voxel terrain checks.
 4. Right-click opens a workbench if targeted; otherwise it places the selected item in the adjacent space if the player does not overlap it and consumes one item from the active stack.
 5. For a successful break or placement, `swing_hand()` animates both the position and rotation of the camera-relative hand pivot. It moves forward for 0.095 seconds and returns to its idle transform over 0.155 seconds. Movement bobbing, mouse sway and equip motion are handled in the player update.
 
@@ -219,7 +240,10 @@ Actual earlier in-game captures at 1280×720 from the inventory, torch and setti
 | `tests/settings_test.gd` | Settings regression checks |
 | `pack_ui.gd` | Inventory, hotbar, crafting, recipe guide, furnace UI and item display |
 | `crafting.gd` | Recipe matching, smelting recipes and fuel durations |
-| `craft_items.gd` | Item IDs, stack limits, original icons and meshes |
+| `craft_items.gd` | Item IDs, stack limits, durability, original icons and meshes |
+| `mining.gd` | Block hardness, harvest tiers, speed, drops and wear rules |
+| `mining_cracks.gd` | Cached procedural fracture textures and overlay shader |
+| `tests/mining_test.gd` | Mining, wear, drop and inventory transfer regression checks |
 | `furnace.gd` | Fuel and smelting state machine |
 | `tests/crafting_test.gd` | Crafting, recipe guide, item models and furnace regression checks |
 | `explorer.gd` | Procedural 3D avatar, first-person arm and animations |
@@ -230,7 +254,7 @@ Actual earlier in-game captures at 1280×720 from the inventory, torch and setti
 | Feature | Description | Priority |
 | --- | --- | --- |
 | Player and inventory saves | Save player position, backpack, hotbar and crafting contents. | High |
-| Tool progression | Introduce mining speed, durability, harvesting requirements and repairs. | High |
+| Tool progression | Add tool repair, combat and farming interactions. | Medium |
 | Lighting and audio | Improve lighting, add wall-mounted torches and support rules, replace placeholder audio and add meaningful sound feedback. | High |
 | World generation | Expand cave entrances, biome vegetation and underground variety. | Medium |
 | Rendering and streaming | Cull shared chunk boundary faces, improve raycasting, and profile graphical FPS on actual hardware. | Medium |
