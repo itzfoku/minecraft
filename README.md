@@ -7,7 +7,7 @@
 **Engine:** Godot 4.7 · GDScript (tested with Godot 4.8)  
 **Status:** Playable prototype · December 2026
 
-Explore a procedurally generated world of hills, trees and water, collect resources, craft building materials and reshape the terrain. The project uses its own voxel generation, chunk meshing, player collision, inventory interface and blocky character model.
+Explore a procedurally generated world of mountains, forests, snowy terrain, deserts, rivers, oceans and caves, collect resources, craft building materials and reshape the terrain. The project uses its own voxel generation, chunk meshing, player collision, inventory interface and blocky character model.
 
 ## Getting started
 
@@ -31,6 +31,12 @@ No additional plugins are required.
 | 1–9 or mouse wheel | Select a hotbar slot |
 | E / Tab | Open or close the inventory |
 | Esc | Close the inventory or open the pause menu |
+
+### Terrain generation v2
+
+The default world uses a separate seed and save directory, `user://saves_v2/`. The 96-block height leaves room for mountains and underground exploration. Nine biome types are selected from independently seeded climate, continental and relief fields: plains, forest, desert, taiga, snowfield, mountains, ocean, river and beach. River banks are blended into the surrounding terrain. Tree roots are determined in world coordinates, including roots outside the current chunk, so vegetation remains consistent across chunk boundaries. Three mineral deposits (coal, iron and copper ore) appear underground alongside 3D noise caves. Pine logs can also be crafted into planks. Ore processing, sand gravity, flowing water, health and survival progression are not yet implemented.
+
+Fog follows the chunk radius, and sunlight, ambient lighting and the connected water surfaces have been adjusted for the new terrain. Solid chunk boundaries still retain their own faces for simple streaming; shared water sides are suppressed and a neighboring water mesh may be rebuilt after an edge edit.
 
 ### Settings
 
@@ -71,14 +77,14 @@ The redesigned inventory uses a compact, light parchment-colored panel, square r
 
 | Recipe | Result |
 | --- | --- |
-| 1 log | 4 planks |
+| 1 deciduous or pine log | 4 planks |
 | 4 planks arranged in a 2×2 square | 1 workbench |
 
 Place a workbench and right-click it to access the 3×3 grid. Both grids support the current recipes. More recipes and tools are planned.
 
 ## Current progress
 
-- [x] **Procedural world:** 16×64×16 voxel chunks generated with Perlin noise, rolling terrain, vegetation and water below sea level.
+- [x] **Procedural world (v2):** 16×96×16 chunks, nine biome types, continuous climate and relief noise, river valleys, oceans, sandy shores, underground caves and mineral deposits. Deciduous and conifer trees use world-coordinate roots and can span chunk boundaries. Ten new natural block types use original procedural textures.
 - [x] **Persistent world seed:** `world_seed.dat` stores the seed between sessions. Coordinate-seeded random generation keeps new chunks and trees consistent regardless of exploration order.
 - [x] **Chunk streaming and saving:** nearby chunks load in distance order; modified chunks are saved when unloaded or on normal window closure. Existing chunk saves are preserved.
 - [x] **First-person movement:** custom AABB voxel collision with subdivided vertical sweeps, directional sprint and wall cancellation, 1.25-block jumps with held-key repeat, crouch edge protection, low-space crawling, smooth camera motion and sprint FOV. Opening the inventory no longer suspends gravity.
@@ -93,7 +99,7 @@ Place a workbench and right-click it to access the 3×3 grid. Both grids support
 - [x] **Foliage and torches:** leaf cutout faces preserve terrain behind them, with denser green canopies and matching inventory icons. Torches use a slender 3D model in the world, hand and drops, a non-solid selection volume, and up to 12 nearby warm lights (without shadows).
 - [ ] **Sound:** valid footstep audio is still needed.
 - [x] **Pause and settings:** five sections, persistent preferences, validated rebindable controls and live graphics/audio/camera options.
-- [ ] **Caves, biomes, day/night, survival, creatures, title screen and world selection:** planned.
+- [ ] **Day/night, survival, creatures, title screen and graphical world selection:** planned.
 
 ## Performance
 
@@ -104,9 +110,9 @@ Measurements from the chunk optimization update, comparing the previous and opti
 | Inside a chunk | 13.2 ms | 5.4 ms | 2.4× |
 | At a chunk corner | 41.9 ms | 5.4 ms | 7.8× |
 
-Each chunk creates its own boundary faces; a block edit rebuilds only that chunk, and the existing mesh node is reused. The trade-off is that hidden faces along shared chunk boundaries are not removed yet.
+The original optimization reused mesh nodes and retained owned chunk boundaries. In the v2 terrain, water additionally hides connected side faces and may rebuild its neighbor after an edge edit. Hidden solid faces along shared chunk boundaries are not removed yet.
 
-The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS; the earlier timings predate the foliage and torch rendering fix. Nine additional headless checks passed for the cutout geometry, torch mesh, targeting, collision and light removal. The screenshots below show the updated visuals in Godot's Compatibility renderer.
+The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS; the earlier timings predate the foliage, torch and terrain v2 updates. Nine additional headless checks passed for the cutout geometry, torch mesh, targeting, collision and light removal. The screenshots below show the updated visuals in Godot's Compatibility renderer.
 
 ### Movement regression tests
 
@@ -124,9 +130,27 @@ In Godot 4.8, all 26 settings checks and all 30 movement checks passed. The sett
 godot --headless --path . --script res://tests/settings_test.gd
 ```
 
-## Current gameplay screenshots
+### Terrain regression tests
 
-Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8's Compatibility renderer on Linux. The inventory contains example items to demonstrate the crafting interface.
+All 23 terrain checks passed in Godot 4.8 (including seed determinism, biome coverage, caves, ores, cross-chunk trees, safe spawn, taller-chunk persistence, new item icons and water boundaries). All 30 movement and 26 settings checks still passed, for a total of 79 checks. The legacy generator was also compared against the previous source for three chunk coordinates with the same seed; all cells matched exactly. The graphical terrain captures below use seed 42 in the Compatibility renderer. Actual FPS on a physical GPU has not been profiled.
+
+```sh
+godot --headless --path . --script res://tests/terrain_test.gd
+```
+
+## Terrain v2 screenshots
+
+Actual generated world views using a debug aerial camera at 1280×720 in the Compatibility renderer.
+
+![Snowy mountains and conifer forest](screenshot_mountains.jpg)
+
+![Desert hills and neighboring forest](screenshot_desert.jpg)
+
+![Snow-covered trees and waterside terrain](screenshot_snow.jpg)
+
+## Interface screenshots from earlier updates
+
+Actual earlier in-game captures at 1280×720 from the inventory, torch and settings updates, using Godot 4.8's Compatibility renderer on Linux. The backgrounds use the earlier terrain; the interfaces still apply. The inventory contains example items to demonstrate crafting.
 
 ![First-person exploration with the redesigned hand and hotbar](screenshot_1.jpg)
 
@@ -155,7 +179,7 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 
 1. During gameplay, `raycast_voxel(5.0)` samples points along the camera's forward direction at 0.05-unit intervals, converts them to voxel coordinates and checks block IDs. Air and water are skipped.
 2. The hit supplies the targeted block and previous voxel position. The selection outline moves to the hit block, or is hidden if there is no hit.
-3. Left-click removes the selected block, marks its chunk dirty and rebuilds only that chunk's mesh. A dropped item appears and falls using voxel terrain checks.
+3. Left-click removes the selected block, marks its chunk dirty and rebuilds that chunk's mesh (and a neighboring water edge when needed). A dropped item appears and falls using voxel terrain checks.
 4. Right-click opens a workbench if targeted; otherwise it places the selected item in the adjacent space if the player does not overlap it and consumes one item from the active stack.
 5. For a successful break or placement, `swing_hand()` animates both the position and rotation of the camera-relative hand pivot. It moves forward for 0.095 seconds and returns to its idle transform over 0.155 seconds. Movement bobbing, mouse sway and equip motion are handled in the player update.
 
@@ -167,7 +191,10 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 | --- | --- |
 | `project.godot` | Project settings, input actions and startup scene |
 | `world.tscn` | Main world scene |
-| `world.gd` | Seed, procedural generation, streaming, meshing and chunk storage |
+| `world.gd` | Seed, legacy generation, streaming, meshing and chunk storage |
+| `terrain_generator.gd` | World-coordinate biomes, relief, caves, ores and cross-chunk trees |
+| `terrain_blocks.gd` | Original natural block textures and IDs |
+| `tests/terrain_test.gd` | Terrain, persistence and block integration checks |
 | `player.tscn` / `player.gd` | Player, camera, movement, block interaction and inventory logic |
 | `tests/movement_test.gd` | Isolated movement regression checks |
 | `game_settings.gd` | Preference validation, persistence and input mappings |
@@ -184,11 +211,17 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 | Player and inventory saves | Save player position, backpack, hotbar and crafting contents. | High |
 | Crafting expansion | Add tools, building materials and torch recipes with a scalable recipe system. | High |
 | Lighting and audio | Improve lighting, add wall-mounted torches and support rules, replace placeholder audio and add meaningful sound feedback. | High |
-| World generation | Implement caves, vary biomes and improve vegetation. | Medium |
+| World generation | Expand cave entrances, biome vegetation, ore processing and underground variety. | Medium |
 | Rendering and streaming | Cull shared chunk boundary faces, improve raycasting, and profile graphical FPS on actual hardware. | Medium |
 | Game menus | Add a title screen and world selection; expand the existing pause and settings menus. | Medium |
 | Survival and exploration | Add a day/night cycle, health, environmental challenges and original creatures. | Low |
 
 ## Save compatibility
 
-World data is stored in Godot's `user://saves/` directory, including the persistent seed. Older saves created before the seed fix are retained, but their original seed cannot be recovered; newly generated terrain can therefore mismatch their existing borders. No migration deletes saved chunks.
+The default v2 world uses `user://saves_v2/`, including its own persistent seed and 96-high chunks. **Existing saves in `user://saves/` are left intact.** To return to an old world, launch the project with the legacy flag:
+
+```sh
+godot --path . -- --legacy-world
+```
+
+Legacy mode uses the previous generator and the original 64-high chunk file format. Saves made before the earlier seed fix still cannot recover their missing original seed. No terrain migration deletes or overwrites existing worlds.

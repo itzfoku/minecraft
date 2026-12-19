@@ -1,5 +1,7 @@
 extends CanvasLayer
 
+const Blocks = preload("res://terrain_blocks.gd")
+
 const ITEM_NAMES := ["", "Земля", "Камень", "Доски", "Стекло", "Бревно", "Листва", "Факел", "Вода", "Верстак"]
 const ICONS := [null, preload("res://icon_dirt.png"), preload("res://icon_stone.png"),
 	preload("res://oak_planks.png"), preload("res://glass.png"), preload("res://oak_log.png"),
@@ -33,6 +35,18 @@ var slot_focus := _inset(Color("c2b294"), Color("4e6547"), Color("e4f0bf"))
 var slot_active := _inset(Color("b7a07a"), Color("704420"), GOLD, 3)
 var bar_normal := _inset(Color("424238e8"), Color("24271f"), Color("96917a"))
 var bar_active := _inset(Color("5b5948"), Color("9b7139"), GOLD, 3)
+
+func _item_name(id: int) -> String:
+	if id >= Blocks.SAND and id <= Blocks.BEDROCK:
+		return Blocks.NAMES[id - Blocks.SAND]
+	return ITEM_NAMES[id] if id >= 0 and id < ITEM_NAMES.size() else "?"
+
+func _item_icon(id: int) -> Texture2D:
+	if id >= Blocks.SAND and id <= Blocks.BEDROCK:
+		return Blocks.texture(id)
+	if id == 7:
+		return torch_icon
+	return ICONS[id] if id >= 0 and id < ICONS.size() else null
 
 func _make_torch_icon() -> AtlasTexture:
 	var atlas := AtlasTexture.new()
@@ -198,7 +212,7 @@ func announce(id: int) -> void:
 		name_fade.kill()
 	item_name.visible = id > 0 and not player.is_inventory_open and player.settings.values.show_hotbar
 	if item_name.visible:
-		item_name.text = ITEM_NAMES[id]
+		item_name.text = _item_name(id)
 		item_name.modulate.a = 1.0
 		name_fade = create_tween()
 		name_fade.tween_interval(1.1)
@@ -252,7 +266,7 @@ func _hint() -> void:
 	if hovered:
 		var item: Dictionary = hovered.get_meta("item", {})
 		if item.get("count", 0) > 0:
-			prompt.text = "%s  × %d" % [ITEM_NAMES[item.id], item.count]
+			prompt.text = "%s  × %d" % [_item_name(item.id), item.count]
 
 func _click(event: InputEvent, slot: Panel) -> void:
 	if event is InputEventMouseButton and event.pressed and player.is_inventory_open:
@@ -264,7 +278,7 @@ func _display(slot: Panel, item: Dictionary) -> void:
 	slot.set_meta("item", item)
 	var icon: TextureRect = slot.get_meta("icon")
 	var label: Label = slot.get_meta("count")
-	icon.texture = (torch_icon if item.id == 7 else ICONS[item.id]) if item.count > 0 else null
+	icon.texture = _item_icon(item.id) if item.count > 0 else null
 	icon.modulate = Color("78ab58") if item.id == 6 else Color.WHITE
 	label.text = str(item.count) if item.count > 1 else ""
 	_border(slot)

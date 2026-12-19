@@ -241,6 +241,8 @@ func _create_selection_box() -> MeshInstance3D:
 
 const STACK_LIMIT := 64
 const LOG := 5
+const PINE_LOG := 14
+const BEDROCK := 19
 const PLANKS := 3
 const BENCH := 9
 
@@ -318,7 +320,7 @@ func _check_recipe() -> void:
 	for i in range(cells.size()):
 		if cells[i].count > 0:
 			used.append(i)
-	if used.size() == 1 and cells[used[0]].id == LOG:
+	if used.size() == 1 and cells[used[0]].id in [LOG, PINE_LOG]:
 		craft_result = {"id": PLANKS, "count": 4}
 	elif used.size() == 4:
 		var first := used[0]
@@ -453,7 +455,7 @@ func _break_target() -> void:
 		if target_pos.y < 0:
 			return # Запрещаем ломать хардкодный пол
 		var broken_id: int = hit_res.id
-		if broken_id != -1 and broken_id != 8:
+		if broken_id != -1 and broken_id != 8 and broken_id != BEDROCK:
 			if world:
 				world.set_block_id(Vector3(target_pos), -1)
 			swing_hand()

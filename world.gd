@@ -1,13 +1,22 @@
 extends Node3D
 
 const CHUNK_SIZE: int = 16
-const CHUNK_HEIGHT: int = 64
+const CHUNK_HEIGHT: int = 96
+const LEGACY_HEIGHT: int = 64
+const Terrain = preload("res://terrain_generator.gd")
+const Blocks = preload("res://terrain_blocks.gd")
+var chunk_height := CHUNK_HEIGHT
+var z_stride := CHUNK_SIZE * CHUNK_HEIGHT
+var generator := Terrain.new()
+var legacy_world := false
+var save_root := "user://saves_v2"
+var seed_path := ""
+var spawn_origin := Vector2i.ZERO
 const RENDER_DISTANCE: int = 3
 var render_distance: int = RENDER_DISTANCE
 const TORCH_WIDTH := 0.16
 const TORCH_HEIGHT := 0.625
 const MAX_TORCH_LIGHTS := 12
-const WORLD_SEED_PATH: String = "user://saves/world_seed.dat"
 
 @onready var player: CharacterBody3D = $Player
 var noise = FastNoiseLite.new()
@@ -33,6 +42,14 @@ func _ready() -> void:
 	get_viewport().use_taa = false
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 
+	# Version 2 uses a separate world folder. Legacy terrain keeps its old
+	# seed, generator, dimensions and file format; nothing is migrated/deleted.
+	legacy_world = OS.get_cmdline_user_args().has("--legacy-world")
+	if legacy_world:
+		save_root = "user://saves"
+		chunk_height = LEGACY_HEIGHT
+	z_stride = CHUNK_SIZE * chunk_height
+	seed_path = save_root + "/world_seed.dat"
 	if not _initialize_world_seed():
 		# Do not generate or save chunks if the seed cannot be persisted.
 		push_error("Could not load or save the world seed.")
@@ -50,17 +67,19 @@ func _ready() -> void:
 	cave_noise.seed = world_seed ^ 0x45D9F3B
 	cave_noise.frequency = 0.04
 
+	if not legacy_world:
+		generator.configure(world_seed)
+		spawn_origin = generator.spawn_column()
+		var initial := generator.sample_column(spawn_origin.x, spawn_origin.y)
+		player.global_position = Vector3(spawn_origin.x + 0.5, initial.height + 2.0, spawn_origin.y + 0.5)
 	_setup_environment_and_sun()
 
 func _initialize_world_seed() -> bool:
-	var dir := DirAccess.open("user://")
-	if dir == null:
-		return false
-	if not dir.dir_exists("saves") and dir.make_dir("saves") != OK:
+	if not DirAccess.dir_exists_absolute(save_root) and DirAccess.make_dir_recursive_absolute(save_root) != OK:
 		return false
 
-	if FileAccess.file_exists(WORLD_SEED_PATH):
-		var file := FileAccess.open(WORLD_SEED_PATH, FileAccess.READ)
+	if FileAccess.file_exists(seed_path):
+		var file := FileAccess.open(seed_path, FileAccess.READ)
 		if file == null or file.get_length() != 4:
 			return false
 		world_seed = file.get_32()
@@ -68,7 +87,7 @@ func _initialize_world_seed() -> bool:
 
 	# Older saves lack seed metadata: preserve their chunks, but warn
 	# that a new seed cannot undo terrain seams already present.
-	var saves_dir := DirAccess.open("user://saves")
+	var saves_dir := DirAccess.open(save_root)
 	if saves_dir == null:
 		return false
 	for name in saves_dir.get_files():
@@ -77,7 +96,7 @@ func _initialize_world_seed() -> bool:
 			break
 
 	world_seed = randi() & 0x7FFFFFFF
-	var temp_path := WORLD_SEED_PATH + ".tmp"
+	var temp_path := seed_path + ".tmp"
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
 		return false
@@ -87,7 +106,7 @@ func _initialize_world_seed() -> bool:
 	file.close()
 	if write_error != OK:
 		return false
-	return DirAccess.rename_absolute(temp_path, WORLD_SEED_PATH) == OK
+	return DirAccess.rename_absolute(temp_path, seed_path) == OK
 
 func _init_materials_and_mesh_lib() -> void:
 	var shape := BoxShape3D.new()
@@ -107,7 +126,21 @@ func _init_materials_and_mesh_lib() -> void:
 	materials["torch_wood"] = _create_material("res://oak_log.png", false, Color("e8c99a"))
 	materials["torch_flame"] = _flame_material(Color("ff8c24"))
 	materials["torch_core"] = _flame_material(Color("ffe071"))
-	for id in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]:
+	for id in range(Blocks.SAND, Blocks.BEDROCK + 1):
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = Blocks.texture(id)
+		mat.albedo_color = Color(0.70, 0.70, 0.70)
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		if id == Blocks.PINE_LEAVES:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			mat.alpha_scissor_threshold = 0.5
+		materials["natural_%d" % id] = mat
+	var pine_top := StandardMaterial3D.new()
+	pine_top.albedo_texture = Blocks.texture(Blocks.PINE_LOG, 0)
+	pine_top.albedo_color = Color(0.70, 0.70, 0.70)
+	pine_top.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	materials["pine_top"] = pine_top
+	for id in range(Blocks.BEDROCK + 1):
 		mesh_library.create_item(id)
 		if id == 7:
 			var surfaces := {}
@@ -129,6 +162,7 @@ func _init_materials_and_mesh_lib() -> void:
 			6: mat = materials["oak_leaves"]
 			9: mat = materials["workbench"]
 			8: mat = materials["water"]
+			_: mat = materials.get("natural_%d" % id, materials["stone"])
 		box_mesh.material = mat
 		mesh_library.set_item_mesh(id, box_mesh)
 		mesh_library.set_item_shapes(id, [shape, Transform3D()])
@@ -143,6 +177,7 @@ func _setup_environment_and_sun() -> void:
 	sun.name = "Sun"
 	sun.rotation_degrees = Vector3(-60, -45, 0)
 	sun.shadow_enabled = true
+	sun.light_energy = 0.50
 	sun.light_angular_distance = 0.5
 	sun.directional_shadow_max_distance = 60.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
@@ -156,6 +191,8 @@ func _setup_environment_and_sun() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color("78a7ff")
 	sky_mat.sky_horizon_color = Color("c1d6ff")
+	sky_mat.ground_horizon_color = Color("c1d6ff")
+	sky_mat.ground_bottom_color = Color("91a9bf")
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -166,7 +203,17 @@ func _setup_environment_and_sun() -> void:
 	env.ssao_enabled = false
 	env.sdfgi_enabled = false
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_BG
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("d4dfeb")
+	env.ambient_light_energy = 0.32
+	env.ambient_light_sky_contribution = 0.0
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color("b0c5df")
+	env.fog_sky_affect = 0.0
+	env.fog_depth_begin = float(render_distance * CHUNK_SIZE) * 0.65
+	env.fog_depth_end = float(render_distance * CHUNK_SIZE) * 1.25
+	env.fog_density = 0.72
 
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
@@ -196,12 +243,37 @@ func _process(delta: float) -> void:
 		generate_chunk(chunk_queue.pop_back())
 
 	if chunk_queue.is_empty() and not is_generating and player.is_loading and loaded_chunks.size() > 0:
+		if not legacy_world:
+			_place_initial_player()
 		player.finish_loading()
 
 	torch_light_timer -= delta
 	if torch_light_timer <= 0.0:
 		torch_light_timer = 0.35
 		_refresh_torch_lights()
+
+func _place_initial_player() -> void:
+	# Read actual terrain, including persisted edits, before allowing movement.
+	# Avoid forest canopies and place the player on dry ground with clear headroom.
+	for radius in range(0, 13):
+		for dx in range(-radius, radius + 1):
+			for dz in range(-radius, radius + 1):
+				if maxi(absi(dx), absi(dz)) != radius:
+					continue
+				var x := spawn_origin.x + dx
+				var z := spawn_origin.y + dz
+				for y in range(chunk_height - 3, 0, -1):
+					var id := get_block_id(Vector3(x, y, z))
+					if id == -1:
+						continue
+					if id in [0, 1, 2, Blocks.SAND, Blocks.SNOW, Blocks.GRAVEL, Blocks.SANDSTONE] and get_block_id(Vector3(x, y + 1, z)) == -1 and get_block_id(Vector3(x, y + 2, z)) == -1:
+						player.global_position = Vector3(x + 0.5, y + 1.0, z + 0.5)
+						player.velocity = Vector3.ZERO
+						return
+					break
+	# If old edits block every nearby dry cell, fall from above the terrain.
+	player.global_position.y = float(chunk_height + 2)
+	player.velocity = Vector3.ZERO
 
 func update_chunks(p_chunk: Vector2i) -> void:
 	# Rebuild queues only on crossing a chunk boundary, dropping stale requests.
@@ -236,6 +308,8 @@ func apply_graphics(distance: int, shadows: bool, brightness: float) -> void:
 	if environment_node and environment_node.environment:
 		environment_node.environment.adjustment_enabled = not is_equal_approx(brightness, 1.0)
 		environment_node.environment.adjustment_brightness = brightness
+		environment_node.environment.fog_depth_begin = float(render_distance * CHUNK_SIZE) * 0.65
+		environment_node.environment.fog_depth_end = float(render_distance * CHUNK_SIZE) * 1.25
 
 func get_block_id(global_pos: Vector3) -> int:
 	# Если проверяем коллизию ниже нулевого уровня мира - считаем, что там твердый блок (Бедрок)
@@ -246,7 +320,7 @@ func get_block_id(global_pos: Vector3) -> int:
 	var gy: int = int(floor(global_pos.y))
 	var gz: int = int(floor(global_pos.z))
 
-	if gy < 0 or gy >= CHUNK_HEIGHT:
+	if gy < 0 or gy >= chunk_height:
 		return -1
 
 	var cx: int = int(floor(float(gx) / CHUNK_SIZE))
@@ -260,7 +334,7 @@ func get_block_id(global_pos: Vector3) -> int:
 	var lx: int = gx - cx * CHUNK_SIZE
 	var lz: int = gz - cz * CHUNK_SIZE
 
-	var idx: int = lx + gy * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+	var idx: int = lx + gy * CHUNK_SIZE + lz * CHUNK_SIZE * chunk_height
 	return chunk_data[idx]
 
 func set_block_id(global_pos: Vector3, block_id: int) -> void:
@@ -268,7 +342,7 @@ func set_block_id(global_pos: Vector3, block_id: int) -> void:
 	var gy: int = int(floor(global_pos.y))
 	var gz: int = int(floor(global_pos.z))
 
-	if gy < 0 or gy >= CHUNK_HEIGHT:
+	if gy < 0 or gy >= chunk_height:
 		return
 
 	var cx: int = int(floor(float(gx) / CHUNK_SIZE))
@@ -282,14 +356,26 @@ func set_block_id(global_pos: Vector3, block_id: int) -> void:
 	var lx: int = gx - cx * CHUNK_SIZE
 	var lz: int = gz - cz * CHUNK_SIZE
 
-	var idx: int = lx + gy * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+	var idx: int = lx + gy * CHUNK_SIZE + lz * CHUNK_SIZE * chunk_height
 	if chunk_data[idx] == block_id:
 		return
 	chunk_data[idx] = block_id
 	dirty_chunks[chunk_pos] = true
-	# Each mesh owns its boundary faces even when its neighbor is unloaded.
-	# No other chunk's geometry depends on the changed cell.
+	# Solid chunks retain their own boundary faces. Only water at a shared edge
+	# depends on the adjacent cell and may need a neighbor rebuild.
 	build_chunk_mesh(chunk_pos)
+	if lx == 0:
+		_rebuild_water_edge(chunk_pos + Vector2i(-1, 0), Vector3(gx - 1, gy, gz))
+	if lx == CHUNK_SIZE - 1:
+		_rebuild_water_edge(chunk_pos + Vector2i(1, 0), Vector3(gx + 1, gy, gz))
+	if lz == 0:
+		_rebuild_water_edge(chunk_pos + Vector2i(0, -1), Vector3(gx, gy, gz - 1))
+	if lz == CHUNK_SIZE - 1:
+		_rebuild_water_edge(chunk_pos + Vector2i(0, 1), Vector3(gx, gy, gz + 1))
+
+func _rebuild_water_edge(pos: Vector2i, cell: Vector3) -> void:
+	if loaded_chunks.has(pos) and get_block_id(cell) == 8:
+		build_chunk_mesh(pos)
 
 const FACE_NORMALS = [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.BACK, Vector3.FORWARD]
 const FACE_OFFSETS = [
@@ -300,11 +386,10 @@ const FACE_OFFSETS = [
 	[Vector3(0,1,1), Vector3(1,1,1), Vector3(1,0,1), Vector3(0,0,1)],
 	[Vector3(1,1,0), Vector3(0,1,0), Vector3(0,0,0), Vector3(1,0,0)]
 ]
-const Z_STRIDE = CHUNK_SIZE * CHUNK_HEIGHT
 # IDs are shifted by one to represent air (-1) as bit zero.
 # Keep faces behind cutouts; retain leaf interior faces and suppress shared
 # glass/water faces. Full solid neighbors still hide faces.
-const CUTOUT_NEIGHBORS := (1 << 0) | (1 << 5) | (1 << 7) | (1 << 8) | (1 << 9)
+const CUTOUT_NEIGHBORS := (1 << 0) | (1 << 5) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << (Blocks.PINE_LEAVES + 1))
 
 func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 	if not loaded_chunks.has(chunk_pos):
@@ -314,8 +399,8 @@ func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 	var counts := {}
 	var torches: Array[Vector3] = []
 	for z in range(CHUNK_SIZE):
-		for y in range(CHUNK_HEIGHT):
-			var row := y * CHUNK_SIZE + z * Z_STRIDE
+		for y in range(chunk_height):
+			var row := y * CHUNK_SIZE + z * z_stride
 			for x in range(CHUNK_SIZE):
 				var i := row + x
 				var id: int = cells[i]
@@ -333,10 +418,19 @@ func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 				if id == 8: mask ^= 1 << 9
 				if x == CHUNK_SIZE - 1 or (mask & (1 << (cells[i + 1] + 1))) != 0: faces |= 1
 				if x == 0 or (mask & (1 << (cells[i - 1] + 1))) != 0: faces |= 2
-				if y == CHUNK_HEIGHT - 1 or (mask & (1 << (cells[i + CHUNK_SIZE] + 1))) != 0: faces |= 4
+				if y == chunk_height - 1 or (mask & (1 << (cells[i + CHUNK_SIZE] + 1))) != 0: faces |= 4
 				if y == 0 or (mask & (1 << (cells[i - CHUNK_SIZE] + 1))) != 0: faces |= 8
-				if z == CHUNK_SIZE - 1 or (mask & (1 << (cells[i + Z_STRIDE] + 1))) != 0: faces |= 16
-				if z == 0 or (mask & (1 << (cells[i - Z_STRIDE] + 1))) != 0: faces |= 32
+				if z == CHUNK_SIZE - 1 or (mask & (1 << (cells[i + z_stride] + 1))) != 0: faces |= 16
+				if z == 0 or (mask & (1 << (cells[i - z_stride] + 1))) != 0: faces |= 32
+				# Water is a connected surface rather than an opaque chunk shell.
+				# Predict the neighboring natural column when it is not loaded.
+				if id == 8:
+					var gx := chunk_pos.x * CHUNK_SIZE + x
+					var gz := chunk_pos.y * CHUNK_SIZE + z
+					if x == CHUNK_SIZE - 1 and not _water_side_visible(gx + 1, y, gz): faces &= ~1
+					if x == 0 and not _water_side_visible(gx - 1, y, gz): faces &= ~2
+					if z == CHUNK_SIZE - 1 and not _water_side_visible(gx, y, gz + 1): faces &= ~16
+					if z == 0 and not _water_side_visible(gx, y, gz - 1): faces &= ~32
 				if faces == 0:
 					continue
 				var origin := Vector3(x, y, z)
@@ -364,6 +458,22 @@ func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 		add_child(instance)
 		chunk_meshes[chunk_pos] = instance
 	instance.mesh = mesh
+
+func _water_side_visible(x: int, y: int, z: int) -> bool:
+	var cx := floori(float(x) / CHUNK_SIZE)
+	var cz := floori(float(z) / CHUNK_SIZE)
+	if loaded_chunks.has(Vector2i(cx, cz)):
+		var id := get_block_id(Vector3(x, y, z))
+		return id in [-1, 4, 6, 7, Blocks.PINE_LEAVES]
+	var top: int
+	var water_level := Terrain.SEA
+	if legacy_world:
+		top = clampi(28 + int(noise.get_noise_2d(x, z) * 12.0), 4, chunk_height - 10)
+		water_level = 24
+	else:
+		top = generator.sample_column(x, z).height
+	# Predicted terrain or water hides the boundary face.
+	return y > maxi(top, water_level)
 
 func _commit_surfaces(surfaces: Dictionary) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
@@ -459,12 +569,19 @@ func _get_face_material(block_id: int, face_idx: int) -> Material:
 			return materials["workbench"]
 		8:
 			return materials["water"]
+		Blocks.PINE_LOG:
+			return materials["pine_top"] if face_idx in [0, 1] else materials["natural_%d" % block_id]
 		_:
-			return materials["stone"]
+			return materials.get("natural_%d" % block_id, materials["stone"])
 
 func _calculate_chunk_data(chunk_pos: Vector2i) -> Array[int]:
+	if not legacy_world:
+		return generator.generate_chunk(chunk_pos)
+	return _calculate_legacy_chunk_data(chunk_pos)
+
+func _calculate_legacy_chunk_data(chunk_pos: Vector2i) -> Array[int]:
 	var chunk_data: Array[int] = []
-	chunk_data.resize(CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE)
+	chunk_data.resize(CHUNK_SIZE * chunk_height * CHUNK_SIZE)
 	chunk_data.fill(-1)
 
 	# Use a local RNG so the same chunk has the same trees regardless
@@ -479,25 +596,25 @@ func _calculate_chunk_data(chunk_pos: Vector2i) -> Array[int]:
 		for lz in range(CHUNK_SIZE):
 			var gx = chunk_pos.x * CHUNK_SIZE + lx
 			var gz = chunk_pos.y * CHUNK_SIZE + lz
-			var surface_y = clampi(base_height + int(noise.get_noise_2d(gx, gz) * 12.0), 4, CHUNK_HEIGHT - 10)
+			var surface_y = clampi(base_height + int(noise.get_noise_2d(gx, gz) * 12.0), 4, chunk_height - 10)
 
 			if surface_y < sea_level:
 				for y in range(surface_y + 1, sea_level + 1):
-					var widx = lx + y * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+					var widx = lx + y * CHUNK_SIZE + lz * CHUNK_SIZE * chunk_height
 					chunk_data[widx] = 8
 
-			var top_idx = lx + surface_y * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+			var top_idx = lx + surface_y * CHUNK_SIZE + lz * CHUNK_SIZE * chunk_height
 			chunk_data[top_idx] = 0
 
 			if surface_y >= sea_level and rng.randf() < 0.015:
 				_build_tree_in_chunk(chunk_data, lx, surface_y + 1, lz, rng)
 
 			for y in range(maxi(0, surface_y - 2), surface_y):
-				var didx = lx + y * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+				var didx = lx + y * CHUNK_SIZE + lz * CHUNK_SIZE * chunk_height
 				chunk_data[didx] = 1
 
 			for y in range(0, maxi(0, surface_y - 2)):
-				var sidx = lx + y * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+				var sidx = lx + y * CHUNK_SIZE + lz * CHUNK_SIZE * chunk_height
 				chunk_data[sidx] = 2
 
 	return chunk_data
@@ -507,8 +624,8 @@ func _build_tree_in_chunk(chunk_data: Array[int], tx: int, ty: int, tz: int, rng
 
 	for y in range(height):
 		var cy = ty + y
-		if cy < CHUNK_HEIGHT:
-			var idx = tx + cy * CHUNK_SIZE + tz * CHUNK_SIZE * CHUNK_HEIGHT
+		if cy < chunk_height:
+			var idx = tx + cy * CHUNK_SIZE + tz * CHUNK_SIZE * chunk_height
 			chunk_data[idx] = 5
 
 	for dx in range(-2, 3):
@@ -521,8 +638,8 @@ func _build_tree_in_chunk(chunk_data: Array[int], tx: int, ty: int, tz: int, rng
 				var lx = tx + dx
 				var ly = ty + dy
 				var lz = tz + dz
-				if lx >= 0 and lx < CHUNK_SIZE and lz >= 0 and lz < CHUNK_SIZE and ly >= 0 and ly < CHUNK_HEIGHT:
-					var idx = lx + ly * CHUNK_SIZE + lz * CHUNK_SIZE * CHUNK_HEIGHT
+				if lx >= 0 and lx < CHUNK_SIZE and lz >= 0 and lz < CHUNK_SIZE and ly >= 0 and ly < chunk_height:
+					var idx = lx + ly * CHUNK_SIZE + lz * CHUNK_SIZE * chunk_height
 					if chunk_data[idx] == -1:
 						chunk_data[idx] = 6
 
@@ -554,7 +671,7 @@ func unload_chunk(chunk_pos: Vector2i) -> void:
 	torch_light_timer = 0.0
 
 func _get_chunk_path(chunk_pos: Vector2) -> String:
-	return "user://saves/chunk_%d_%d.dat" % [chunk_pos.x, chunk_pos.y]
+	return save_root + "/chunk_%d_%d.dat" % [chunk_pos.x, chunk_pos.y]
 
 func _save_chunk(chunk_pos: Vector2) -> void:
 	var c_pos := Vector2i(int(chunk_pos.x), int(chunk_pos.y))
@@ -577,7 +694,7 @@ func _load_chunk(chunk_pos: Vector2) -> bool:
 	if not file:
 		return false
 	var data = file.get_var()
-	if not (data is Array) or data.size() != CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE:
+	if not (data is Array) or data.size() != CHUNK_SIZE * chunk_height * CHUNK_SIZE:
 		return false
 	var c_pos := Vector2i(int(chunk_pos.x), int(chunk_pos.y))
 	loaded_chunks[c_pos] = data
@@ -607,7 +724,7 @@ func _create_material(tex_path: String, transparent: bool = false, tint: Color =
 func _create_water_material() -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
-	mat.albedo_color = Color(0.15, 0.45, 0.85, 0.5)
-	mat.roughness = 0.1
+	mat.albedo_color = Color(0.10, 0.30, 0.62, 0.68)
+	mat.roughness = 0.45
 	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	return mat
