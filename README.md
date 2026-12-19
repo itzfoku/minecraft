@@ -23,14 +23,28 @@ No additional plugins are required.
 | --- | --- |
 | W / A / S / D | Move |
 | Mouse | Look around |
-| Space | Jump / swim upward |
-| Ctrl or double-tap W | Sprint |
-| Shift | Sneak |
+| Space | Jump (hold to repeat) / swim upward |
+| Ctrl + W or double-tap W | Forward sprint / fast swimming in deep water |
+| Shift | Sneak / descend in water |
 | Left mouse button | Break a block |
 | Right mouse button | Place the selected block / open a workbench |
 | 1–9 or mouse wheel | Select a hotbar slot |
 | E / Tab | Open or close the inventory |
 | Esc | Close the inventory or toggle mouse capture |
+
+### Movement physics
+
+| Mode | Speed / measurement |
+| --- | ---: |
+| Walk | 4.3 blocks/s |
+| Forward sprint | 5.6 blocks/s |
+| Sneak / crawl | 1.3 blocks/s |
+| Wading | 1.95 blocks/s |
+| Swimming | 2.2 blocks/s |
+| Fast swimming | 3.9 blocks/s (horizontal, looking straight ahead) |
+| Jump height | 1.25 blocks |
+
+Air steering preserves momentum without unbounded acceleration. Standing and crouching use 1.8- and 1.5-block collision heights; the low swimming/crawling pose is 0.62 blocks tall. A player exiting a low passage stands automatically when there is room. Shift prevents grounded steps off a platform, and walls cancel land sprinting. The inventory disables input but physics continues.
 
 ### Inventory and crafting
 
@@ -55,14 +69,14 @@ Place a workbench and right-click it to access the 3×3 grid. Both grids support
 - [x] **Procedural world:** 16×64×16 voxel chunks generated with Perlin noise, rolling terrain, vegetation and water below sea level.
 - [x] **Persistent world seed:** `world_seed.dat` stores the seed between sessions. Coordinate-seeded random generation keeps new chunks and trees consistent regardless of exploration order.
 - [x] **Chunk streaming and saving:** nearby chunks load in distance order; modified chunks are saved when unloaded or on normal window closure. Existing chunk saves are preserved.
-- [x] **First-person movement:** custom AABB voxel collision, walking, jumping, sprinting, crouching, camera bobbing and sprint FOV transition.
+- [x] **First-person movement:** custom AABB voxel collision with subdivided vertical sweeps, directional sprint and wall cancellation, 1.25-block jumps with held-key repeat, crouch edge protection, low-space crawling, smooth camera motion and sprint FOV. Opening the inventory no longer suspends gravity.
 - [x] **Block interaction:** target highlighting within five blocks, breaking, placing and player-overlap checks.
 - [x] **Inventory and hotbar:** redesigned UI, stack splitting, merging, swapping, quick transfer and held-item display.
 - [x] **Basic crafting:** functional 2×2 and 3×3 crafting grids with log-to-planks and workbench recipes. Workbenches use block ID `9`, separate from logs (ID `5`).
 - [x] **Avatar and viewmodel:** original procedural blocky character, cursor-following head movement, idle animation, matching first-person hand and swing animation.
 - [x] **Item drops:** rotating 3D pickups, terrain-aware landing, falling when support is removed, magnetic pickup and inventory capacity checks.
 - [x] **Performance optimization:** flat-index face checks, mesh instance reuse, single-chunk rebuilds, chunk queues updated on chunk crossings, and disabled portrait rendering while the inventory is closed.
-- [ ] **Water simulation (partial):** basic swimming and water gravity work; flowing water, underwater effects and oxygen are still missing.
+- [ ] **Water simulation (partial):** shallow-water wading, swimming up/down, directional fast swimming with a lower hitbox, and jumping out onto shore work. Flowing water, underwater visual effects and oxygen are still missing.
 - [ ] **Player/inventory persistence:** world blocks and seed are saved, but inventory contents and player progress are still session-only.
 - [x] **Foliage and torches:** leaf cutout faces preserve terrain behind them, with denser green canopies and matching inventory icons. Torches use a slender 3D model in the world, hand and drops, a non-solid selection volume, and up to 12 nearby warm lights (without shadows).
 - [ ] **Sound:** valid footstep audio is still needed.
@@ -80,6 +94,14 @@ Measurements from the chunk optimization update, comparing the previous and opti
 Each chunk creates its own boundary faces; a block edit rebuilds only that chunk, and the existing mesh node is reused. The trade-off is that hidden faces along shared chunk boundaries are not removed yet.
 
 The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS; the earlier timings predate the foliage and torch rendering fix. Nine additional headless checks passed for the cutout geometry, torch mesh, targeting, collision and light removal. The screenshots below show the updated visuals in Godot's Compatibility renderer.
+
+### Movement regression tests
+
+The 30 automated movement checks passed in Godot 4.8, including jump height at different tick rates, sprint directions, platform edges, ceiling and wall collision, swimming, crawling, and inventory gravity. A separate graphical smoke test loaded all 49 initial chunks, moved and jumped in the generated world, opened the inventory while airborne and rendered a frame. The regression fixture does not touch saved worlds.
+
+```sh
+godot --headless --path . --script res://tests/movement_test.gd
+```
 
 ## Current gameplay screenshots
 
@@ -114,6 +136,7 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 | `world.tscn` | Main world scene |
 | `world.gd` | Seed, procedural generation, streaming, meshing and chunk storage |
 | `player.tscn` / `player.gd` | Player, camera, movement, block interaction and inventory logic |
+| `tests/movement_test.gd` | Isolated movement regression checks |
 | `pack_ui.gd` | Inventory, hotbar, crafting UI and item display |
 | `explorer.gd` | Procedural 3D avatar, first-person arm and animations |
 | `item_drop.gd` | Dropped-item motion, voxel terrain collision and pickup |

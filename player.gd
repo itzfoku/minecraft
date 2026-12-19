@@ -8,39 +8,49 @@ extends CharacterBody3D
 @onready var raycast: RayCast3D = ray_cast
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D if has_node("CollisionShape3D") else null
 
-# Ссылка на World и GridMap
+# Ссылка на воксельный мир
 var world: Node3D = null
-var grid_map: GridMap = null
 
 # Габариты игрока (AABB)
 const PLAYER_WIDTH: float = 0.6
-const PLAYER_HEIGHT: float = 1.8
 const STAND_HEIGHT: float = 1.8
 const SNEAK_HEIGHT: float = 1.5
+const LOW_HEIGHT: float = 0.62
 var current_height: float = STAND_HEIGHT
 
-const STAND_HEAD_Y: float = 1.6
+const STAND_HEAD_Y: float = 1.62
 const SNEAK_HEAD_Y: float = 1.27
+const LOW_HEAD_Y: float = 0.4
 
 # Скорости (м/с)
 const SPEED_WALK: float = 4.3
 const SPEED_SPRINT: float = 5.6
 const SPEED_SNEAK: float = 1.3
-const SPEED_SWIM: float = 2.8
+const SPEED_SWIM: float = 2.2
+const SPEED_WADE: float = 1.95
+const SPEED_FAST_SWIM: float = 3.9
 
 # Физика
 const GRAVITY: float = 32.0
 const TERMINAL_VELOCITY: float = -78.4
-const JUMP_VELOCITY: float = 8.4
-const WATER_GRAVITY_SCALE: float = 0.25
-const SWIM_UP_VELOCITY: float = 2.5
-const WATER_MAX_FALL_SPEED: float = -3.0
+const JUMP_VELOCITY: float = 8.95
+const JUMP_REPEAT_DELAY: float = 0.15
+const SWIM_UP_VELOCITY: float = 3.0
+const SWIM_DOWN_VELOCITY: float = -2.4
+const WATER_SINK_SPEED: float = -0.85
+var jump_cooldown := 0.0
+var is_swimming := false
+var is_crawling := false
+var sprint_blocked := false
+var movement_sprinting := false
+var mouse_released := false
+var bob_strength := 0.0
 
 # Кастомный флаг нахождения на полу
 var on_floor: bool = false
 
 # Спринт на двойное W
-var last_w_press_time: int = 0
+var last_w_press_time: int = -1000
 var is_sprint_active: bool = false
 
 # Покачивание камеры (View Bobbing)
@@ -51,11 +61,6 @@ var bob_offset_x: float = 0.0
 # FOV
 const NORMAL_FOV: float = 75.0
 const SPRINT_FOV: float = 85.0
-
-# Целевая высота камеры (для lerp при приседании)
-const STAND_CAM_Y: float = 0.0  # camera.position.y относительно Head
-const CROUCH_CAM_Y: float = -0.33
-var target_cam_y: float = STAND_CAM_Y
 
 # Рамка выделения блока и выбор блока (Хотбар / Инвентарь)
 var swing_tween: Tween
@@ -99,20 +104,13 @@ func _ready() -> void:
 	collision_mask = 0
 	if collision_shape:
 		collision_shape.disabled = false
+		collision_shape.shape = collision_shape.shape.duplicate()
 	
-	# Поиск World в сцене
+	# Поиск воксельного мира в сцене
 	if get_parent() and get_parent().has_method("get_block_id"):
 		world = get_parent()
 	elif get_tree() and get_tree().current_scene and get_tree().current_scene.has_method("get_block_id"):
 		world = get_tree().current_scene
-	if get_parent() and get_parent().has_node("GridMap"):
-		grid_map = get_parent().get_node("GridMap") as GridMap
-	elif get_tree():
-		grid_map = get_tree().get_first_node_in_group("grid_map") as GridMap
-		if grid_map == null:
-			var root = get_tree().current_scene
-			if root and root.has_node("GridMap"):
-				grid_map = root.get_node("GridMap") as GridMap
 
 	if camera != null:
 		camera.fov = NORMAL_FOV
@@ -379,6 +377,9 @@ func _toggle_inventory(bench := false) -> void:
 	is_inventory_open = not is_inventory_open
 	using_bench = is_inventory_open and bench
 	is_sprint_active = false
+	sprint_blocked = false
+	last_w_press_time = -1000
+	mouse_released = is_inventory_open
 	hand_pivot.visible = not is_inventory_open
 	selection_box.hide()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if is_inventory_open else Input.MOUSE_MODE_CAPTURED
@@ -407,8 +408,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("ui_cancel"):
 			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				mouse_released = true
+				is_sprint_active = false
+				last_w_press_time = -1000
 			else:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+				mouse_released = false
 		
 		if event is InputEventMouseButton and event.pressed:
 			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -420,6 +425,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.button_index == MOUSE_BUTTON_LEFT:
 				if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+					mouse_released = false
 				else:
 					var hit_res = raycast_voxel(5.0)
 					if hit_res.hit:
@@ -476,15 +482,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 		# Спринт на двойное W
 		var is_w_pressed = event.is_action_pressed("move_forward") or (event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_W)
-		if is_w_pressed:
+		if is_w_pressed and not mouse_released:
 			var current_time = Time.get_ticks_msec()
 			if current_time - last_w_press_time < 250:
 				is_sprint_active = true
+				sprint_blocked = false
 			last_w_press_time = current_time
 
 		var is_w_released = event.is_action_released("move_forward") or (event is InputEventKey and not event.pressed and event.physical_keycode == KEY_W)
 		if is_w_released:
 			is_sprint_active = false
+			sprint_blocked = false
 
 func swing_hand() -> void:
 	if swing_tween and swing_tween.is_valid():
@@ -509,21 +517,34 @@ func setup_viewmodel() -> void:
 	held_mesh.rotation_degrees = Vector3(-25, 7, 6)
 	hand_pivot.add_child(held_mesh)
 
+func _can_fit_height(height: float) -> bool:
+	var half_w := PLAYER_WIDTH * 0.5
+	var lo := global_position + Vector3(-half_w + 0.0001, 0.0001, -half_w + 0.0001)
+	var hi := global_position + Vector3(half_w - 0.0001, height, half_w - 0.0001)
+	return get_intersecting_blocks(lo, hi).is_empty()
+
 func _is_sneaking() -> bool:
-	if Input.is_physical_key_pressed(KEY_SHIFT) or (InputMap.has_action("sneak") and Input.is_action_pressed("sneak")):
-		return true
-
-	# Если шифт отпущен, но над головой блок — запрещаем вставать
-	var half_w: float = PLAYER_WIDTH / 2.0
-	var head_min = Vector3(global_position.x - half_w, global_position.y + SNEAK_HEIGHT, global_position.z - half_w)
-	var head_max = Vector3(global_position.x + half_w, global_position.y + STAND_HEIGHT, global_position.z + half_w)
-	if not get_intersecting_blocks(head_min, head_max).is_empty():
-		return true
-
-	return false
+	return not is_swimming and not is_crawling and current_height < STAND_HEIGHT - 0.01
 
 func _is_sprinting() -> bool:
-	return is_sprint_active or Input.is_physical_key_pressed(KEY_CTRL) or (InputMap.has_action("sprint") and Input.is_action_pressed("sprint"))
+	return movement_sprinting
+
+func _set_pose(height: float) -> void:
+	# Collision changes immediately; only the camera eases between eye levels.
+	if is_equal_approx(height, current_height):
+		return
+	current_height = height
+	if collision_shape and collision_shape.shape is BoxShape3D:
+		collision_shape.shape.size = Vector3(PLAYER_WIDTH, height, PLAYER_WIDTH)
+		collision_shape.position.y = height * 0.5
+
+func _water_at(height: float) -> bool:
+	return world != null and world.get_block_id(global_position + Vector3.UP * height) == 8
+
+func _has_support(pos: Vector3, depth := 0.045) -> bool:
+	var half_w := PLAYER_WIDTH * 0.5
+	return not get_intersecting_blocks(pos + Vector3(-half_w, -depth, -half_w),
+		pos + Vector3(half_w, 0, half_w)).is_empty()
 
 func get_intersecting_blocks(aabb_min: Vector3, aabb_max: Vector3) -> Array:
 	var result = []
@@ -546,246 +567,203 @@ func get_intersecting_blocks(aabb_min: Vector3, aabb_max: Vector3) -> Array:
 					result.append(block_pos)
 	return result
 
-func move_aabb(motion: Vector3) -> void:
-	var half_w: float = PLAYER_WIDTH / 2.0
-	var pos: Vector3 = global_position
-	var is_sneaking: bool = _is_sneaking()
+# Clamp a crouched step at the platform edge instead of abruptly cancelling
+# the whole step. Both axes use the already-resolved position.
+func _edge_motion(pos: Vector3, motion: Vector3) -> Vector3:
+	if _has_support(pos + motion, 0.08):
+		return motion
+	var lo := 0.0
+	var hi := 1.0
+	for i in range(7):
+		var mid := (lo + hi) * 0.5
+		if _has_support(pos + motion * mid, 0.08):
+			lo = mid
+		else:
+			hi = mid
+	return motion * lo
 
-	# 1. ОСЬ X
-	if on_floor and is_sneaking and motion.x != 0.0:
-		var sneak_min_x = Vector3(pos.x + motion.x - half_w, pos.y - 0.1, pos.z - half_w)
-		var sneak_max_x = Vector3(pos.x + motion.x + half_w, pos.y, pos.z + half_w)
-		if get_intersecting_blocks(sneak_min_x, sneak_max_x).is_empty():
-			motion.x = 0.0
-			velocity.x = 0.0
-
-	if motion.x != 0.0:
-		pos.x += motion.x
-		var aabb_min_x = Vector3(pos.x - half_w, pos.y, pos.z - half_w)
-		var aabb_max_x = Vector3(pos.x + half_w, pos.y + current_height, pos.z + half_w)
-		var blocks_x = get_intersecting_blocks(aabb_min_x, aabb_max_x)
-		if not blocks_x.is_empty():
-			if motion.x > 0.0:
-				var min_x: float = INF
-				for b in blocks_x:
-					var bx = float(b.x)
-					if bx < min_x:
-						min_x = bx
-				pos.x = min_x - half_w
-			elif motion.x < 0.0:
-				var max_x: float = -INF
-				for b in blocks_x:
-					var bx = float(b.x + 1)
-					if bx > max_x:
-						max_x = bx
-				pos.x = max_x + half_w
-			velocity.x = 0.0
-
-	# 2. ОСЬ Z
-	if on_floor and is_sneaking and motion.z != 0.0:
-		var sneak_min_z = Vector3(pos.x - half_w, pos.y - 0.1, pos.z + motion.z - half_w)
-		var sneak_max_z = Vector3(pos.x + half_w, pos.y, pos.z + motion.z + half_w)
-		if get_intersecting_blocks(sneak_min_z, sneak_max_z).is_empty():
-			motion.z = 0.0
-			velocity.z = 0.0
-
-	if motion.z != 0.0:
-		pos.z += motion.z
-		var aabb_min_z = Vector3(pos.x - half_w, pos.y, pos.z - half_w)
-		var aabb_max_z = Vector3(pos.x + half_w, pos.y + current_height, pos.z + half_w)
-		var blocks_z = get_intersecting_blocks(aabb_min_z, aabb_max_z)
-		if not blocks_z.is_empty():
-			if motion.z > 0.0:
-				var min_z: float = INF
-				for b in blocks_z:
-					var bz = float(b.z)
-					if bz < min_z:
-						min_z = bz
-				pos.z = min_z - half_w
-			elif motion.z < 0.0:
-				var max_z: float = -INF
-				for b in blocks_z:
-					var bz = float(b.z + 1)
-					if bz > max_z:
-						max_z = bz
-				pos.z = max_z + half_w
-			velocity.z = 0.0
-
-	# Проверка пола после горизонтального шага
-	var floor_test_min = Vector3(pos.x - half_w, pos.y - 0.05, pos.z - half_w)
-	var floor_test_max = Vector3(pos.x + half_w, pos.y, pos.z + half_w)
-	if get_intersecting_blocks(floor_test_min, floor_test_max).is_empty():
-		on_floor = false
-
+func move_aabb(motion: Vector3, guard_edge := false) -> bool:
+	var pos := global_position
+	var half_w := PLAYER_WIDTH * 0.5
+	var wall := false
+	for axis in [0, 2]:
+		var amount: float = motion[axis]
+		if absf(amount) < 0.000001:
+			continue
+		var step := Vector3.ZERO
+		step[axis] = amount
+		if guard_edge and on_floor:
+			step = _edge_motion(pos, step)
+			if absf(step[axis] - amount) > 0.0001:
+				velocity[axis] = 0.0
+		pos += step
+		var blocks := get_intersecting_blocks(pos - Vector3(half_w, 0, half_w),
+			pos + Vector3(half_w, current_height, half_w))
+		if not blocks.is_empty():
+			var bound := INF if amount > 0 else -INF
+			for b: Vector3i in blocks:
+				bound = minf(bound, float(b[axis])) if amount > 0 else maxf(bound, float(b[axis] + 1))
+			pos[axis] = bound - half_w if amount > 0 else bound + half_w
+			velocity[axis] = 0.0
+			wall = true
 	global_position = pos
+	if on_floor and not _has_support(pos):
+		on_floor = false
+	return wall
+
+func _move_vertical(distance: float) -> void:
+	# Subdivide fast falls so a thin obstacle cannot be skipped.
+	var half_w := PLAYER_WIDTH * 0.5
+	var steps := maxi(1, ceili(absf(distance) / 0.4))
+	var dy := distance / steps
+	on_floor = false
+	if absf(distance) < 0.000001:
+		on_floor = _has_support(global_position)
+		return
+	for i in range(steps):
+		var next := global_position + Vector3.UP * dy
+		var blocks := get_intersecting_blocks(next - Vector3(half_w, 0, half_w),
+			next + Vector3(half_w, current_height, half_w))
+		if blocks.is_empty():
+			global_position = next
+			continue
+		if dy > 0.0:
+			var ceiling := INF
+			for b: Vector3i in blocks:
+				ceiling = minf(ceiling, float(b.y))
+			global_position.y = ceiling - current_height
+		else:
+			var floor_y := -INF
+			for b: Vector3i in blocks:
+				floor_y = maxf(floor_y, float(b.y + 1))
+			global_position.y = floor_y
+			on_floor = true
+		velocity.y = 0.0
+		return
 
 func _physics_process(delta: float) -> void:
 	if global_position.y < -5.0:
-		global_position = Vector3(0, 100, 0) # Кидаем высоко в небо, чтобы чанки успели прогрузиться
+		global_position = Vector3(0, 100, 0)
 		velocity = Vector3.ZERO
+		on_floor = false
 		return
-
 	if is_loading:
 		velocity = Vector3.ZERO
 		return
 
-	if not is_inventory_open:
-		var is_sneaking = _is_sneaking()
+	# Opening a panel disables controls but never stops gravity or inertia.
+	var controls := not is_inventory_open and not mouse_released
+	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if controls else Vector2.ZERO
+	var wants_sneak := controls and Input.is_action_pressed("sneak")
+	var wants_jump := controls and Input.is_action_pressed("jump")
+	var sprint_key := controls and Input.is_action_pressed("sprint")
+	var forward := input_dir.y < -0.1
+	var in_water := _water_at(0.08) or _water_at(0.55)
+	var deep_water := in_water and (_water_at(1.1) or (is_swimming and _water_at(0.4)))
+	if not forward:
+		is_sprint_active = false
+		sprint_blocked = false
+	if not sprint_key:
+		sprint_blocked = false
+	var sprint_requested := forward and (sprint_key or is_sprint_active) and not sprint_blocked
+	if wants_sneak and not in_water:
+		is_sprint_active = false
+		sprint_requested = false
 
-		# Плавное изменение высоты хитбокса и позиции головы (приседание)
-		var target_height: float = SNEAK_HEIGHT if is_sneaking else STAND_HEIGHT
-		var target_head_y: float = SNEAK_HEAD_Y if is_sneaking else STAND_HEAD_Y
-		current_height = lerpf(current_height, target_height, 14.0 * delta)
-
-		if head:
-			head.position.y = lerpf(head.position.y, target_head_y, 14.0 * delta)
-
-		# Плавное опускание/подъём камеры при приседании (внутри head)
-		target_cam_y = CROUCH_CAM_Y if is_sneaking else STAND_CAM_Y
-
-		var is_in_water: bool = world.get_block_id(global_position + Vector3(0, 1.0, 0)) == 8 if world else false
-
-		# Ввод направления
-		var input_dir: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-		if input_dir.y >= 0.0 or not (Input.is_action_pressed("move_forward") or Input.is_physical_key_pressed(KEY_W)):
-			is_sprint_active = false
-
-		var is_sprinting = _is_sprinting() and not is_sneaking and not is_in_water
-		var dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-
-		# Гравитация и прыжок
-		if is_in_water:
-			if Input.is_action_pressed("jump") or Input.is_action_pressed("ui_accept"):
-				velocity.y = SWIM_UP_VELOCITY
-				on_floor = false
-			else:
-				velocity.y -= GRAVITY * WATER_GRAVITY_SCALE * delta
-				velocity.y *= pow(0.8, delta * 20.0)
-				if velocity.y < WATER_MAX_FALL_SPEED:
-					velocity.y = WATER_MAX_FALL_SPEED
-		else:
-			if Input.is_action_just_pressed("jump") and on_floor:
-				velocity.y = JUMP_VELOCITY
-				if is_sprinting and dir != Vector3.ZERO:
-					velocity.x += dir.x * 2.5
-					velocity.z += dir.z * 2.5
-				on_floor = false
-
-			velocity.y -= GRAVITY * delta
-			if velocity.y < TERMINAL_VELOCITY:
-				velocity.y = TERMINAL_VELOCITY
-
-		# Жесткое разрешение коллизий по оси Y
-		var next_y: float = global_position.y + velocity.y * delta
-		var half_w: float = PLAYER_WIDTH / 2.0
-		var aabb_min_y = Vector3(global_position.x - half_w, next_y, global_position.z - half_w)
-		var aabb_max_y = Vector3(global_position.x + half_w, next_y + current_height, global_position.z + half_w)
-		var blocks_y = get_intersecting_blocks(aabb_min_y, aabb_max_y)
-
-		if not blocks_y.is_empty():
-			if velocity.y > 0.0:
-				var min_ceil: float = INF
-				for b in blocks_y:
-					if float(b.y) < min_ceil:
-						min_ceil = float(b.y)
-				if min_ceil == INF:
-					min_ceil = floor(next_y + current_height)
-				global_position.y = min_ceil - current_height
-				velocity.y = 0.0
-			elif velocity.y < 0.0:
-				var max_floor: float = -INF
-				for b in blocks_y:
-					if float(b.y + 1) > max_floor:
-						max_floor = float(b.y + 1)
-				if max_floor == -INF:
-					max_floor = ceil(next_y)
-				global_position.y = max_floor
-				velocity.y = 0.0
-				on_floor = true
-		else:
-			global_position.y = next_y
-			on_floor = false
-
-		# 1. Трение (Friction) без Lerp
-		var base_friction: float = 0.8 if is_in_water else (0.546 if on_floor else 0.91)
-		var friction: float = pow(base_friction, delta * 20.0)
-		velocity.x *= friction
-		velocity.z *= friction
-
-		# 2. Ускорение (Acceleration) на основе ввода
-		var target_speed: float = SPEED_WALK
-		if is_in_water:
-			target_speed = SPEED_SNEAK if is_sneaking else SPEED_SWIM
-		elif is_sneaking:
-			target_speed = SPEED_SNEAK
-		elif is_sprinting:
-			target_speed = SPEED_SPRINT
-
-		var accel: float
-		if on_floor or is_in_water:
-			accel = (1.0 - friction) * target_speed
-		else:
-			accel = 0.5 * (target_speed / SPEED_WALK) * (delta * 20.0)
-
-		if dir != Vector3.ZERO:
-			velocity.x += dir.x * accel
-			velocity.z += dir.z * accel
-
-		# Удержание на краю (Minecraft Sneak): остановка при шаге в пустоту
-		if on_floor and is_sneaking and grid_map != null:
-			var pos: Vector3 = global_position
-			var step: float = 0.05  # мини-зазор под ногами
-			# Проверка по X: есть ли пол после шага?
-			if velocity.x != 0.0:
-				var nx = pos.x + velocity.x * delta
-				var floor_min_x = Vector3(nx - half_w, pos.y - step, pos.z - half_w)
-				var floor_max_x = Vector3(nx + half_w, pos.y,        pos.z + half_w)
-				if get_intersecting_blocks(floor_min_x, floor_max_x).is_empty():
-					velocity.x = 0.0
-			# Проверка по Z: есть ли пол после шага?
-			if velocity.z != 0.0:
-				var nz = pos.z + velocity.z * delta
-				var floor_min_z = Vector3(pos.x - half_w, pos.y - step, nz - half_w)
-				var floor_max_z = Vector3(pos.x + half_w, pos.y,        nz + half_w)
-				if get_intersecting_blocks(floor_min_z, floor_max_z).is_empty():
-					velocity.z = 0.0
-
-		# Поосевое движение кастомного AABB (по горизонтали)
-		move_aabb(Vector3(velocity.x * delta, 0.0, velocity.z * delta))
-
-		# 3. View Bobbing: накопление пройденной дистанции, обновление камеры и шаги
-		var h_velocity: Vector2 = Vector2(velocity.x, velocity.z)
-		if on_floor and h_velocity.length() > 0.05:
-			distance_walked += h_velocity.length() * delta
-			if distance_walked < last_step_distance:
-				last_step_distance = distance_walked
-			# Шаг каждые 1.5 метра пройденного пути
-			if distance_walked - last_step_distance > 1.5:
-				last_step_distance = distance_walked
-				var sound_to_play: AudioStream = snd_grass
-				var world_grid := grid_map if grid_map else get_parent().get_node_or_null("GridMap") as GridMap
-				if world_grid:
-					var feet_pos := world_grid.local_to_map(world_grid.to_local(global_position + Vector3(0, -0.1, 0)))
-					var block_id := world_grid.get_cell_item(feet_pos)
-					if block_id == 2: # Камень
-						sound_to_play = snd_stone
-				_play_sfx(sfx_footsteps, sound_to_play)
-		else:
-			var step_cycle: float = 2.0 * PI / 3.0
-			var target_dist: float = round(distance_walked / step_cycle) * step_cycle
-			distance_walked = lerpf(distance_walked, target_dist, 10.0 * delta)
-
-		# Обновление позиции камеры и FOV строго в physics_process (нет джиттера)
-		if camera:
-			bob_offset_y = sin(distance_walked * 3.0) * 0.1
-			bob_offset_x = sin(distance_walked * 1.5) * 0.1
-			var smooth_cam_y: float = lerpf(camera.position.y, target_cam_y + bob_offset_y, 10.0 * delta)
-			camera.position.y = smooth_cam_y
-			camera.position.x = lerpf(camera.position.x, bob_offset_x, 10.0 * delta)
-			var target_fov: float = SPRINT_FOV if (is_sprinting and not is_in_water) else NORMAL_FOV
-			camera.fov = lerpf(camera.fov, target_fov, 8.0 * delta)
+	is_swimming = deep_water and (sprint_requested or (is_swimming and forward))
+	is_crawling = false
+	if is_swimming:
+		_set_pose(LOW_HEIGHT)
+	elif not _can_fit_height(SNEAK_HEIGHT):
+		if _can_fit_height(LOW_HEIGHT):
+			is_crawling = true
+			_set_pose(LOW_HEIGHT)
+	elif (wants_sneak and not in_water) or not _can_fit_height(STAND_HEIGHT):
+		_set_pose(SNEAK_HEIGHT)
 	else:
-		velocity = Vector3.ZERO
+		_set_pose(STAND_HEIGHT)
+
+	var sneaking := _is_sneaking()
+	movement_sprinting = (sprint_requested or is_swimming) and not sneaking and not is_crawling and (not in_water or is_swimming)
+	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized() * input_dir.length()
+	var speed := SPEED_WALK
+	if in_water:
+		speed = SPEED_FAST_SWIM if is_swimming else (SPEED_SWIM if deep_water else SPEED_WADE)
+	elif sneaking or is_crawling:
+		speed = SPEED_SNEAK
+	elif movement_sprinting:
+		speed = SPEED_SPRINT
+
+	var start_pos := global_position
+	jump_cooldown = maxf(0.0, jump_cooldown - delta)
+	var was_grounded := on_floor and _has_support(global_position)
+	var horizontal := Vector2(velocity.x, velocity.z)
+	var target := Vector2(direction.x, direction.z) * speed
+	# Air steering is weaker than ground steering and never adds unlimited speed.
+	var blend := 1.0 - pow(0.546, delta * 20.0) if was_grounded else 1.0 - exp(-2.0 * delta)
+	if in_water:
+		blend = 1.0 - pow(0.8, delta * 20.0)
+	elif not was_grounded and input_dir.is_zero_approx():
+		blend = 1.0 - exp(-0.65 * delta)
+	horizontal = horizontal.lerp(target, blend)
+
+	var vertical_distance: float
+	if in_water:
+		var target_y := WATER_SINK_SPEED
+		if is_swimming and forward:
+			var view_forward := -camera.global_transform.basis.z
+			target_y = view_forward.y * SPEED_FAST_SWIM
+			# Pitch controls diving without making horizontal speed larger.
+			horizontal *= lerpf(1.0, sqrt(maxf(0.0, 1.0 - view_forward.y * view_forward.y)), blend)
+			horizontal = horizontal.limit_length(SPEED_FAST_SWIM * maxf(0.15, sqrt(maxf(0.0, 1.0 - view_forward.y * view_forward.y))))
+		if wants_jump and not wants_sneak:
+			target_y = SWIM_UP_VELOCITY
+		elif wants_sneak and not wants_jump:
+			target_y = SWIM_DOWN_VELOCITY
+		velocity.y = lerpf(velocity.y, target_y, 1.0 - exp(-9.0 * delta))
+		vertical_distance = velocity.y * delta
+	else:
+		if wants_jump and was_grounded and jump_cooldown <= 0.0 and not is_crawling:
+			velocity.y = JUMP_VELOCITY
+			jump_cooldown = JUMP_REPEAT_DELAY
+			if movement_sprinting and forward:
+				horizontal += Vector2(direction.x, direction.z).normalized() * 1.6
+			on_floor = false
+		# Midpoint integration keeps jump height consistent at different tick rates.
+		var next_vy := maxf(velocity.y - GRAVITY * delta, TERMINAL_VELOCITY)
+		vertical_distance = (velocity.y + next_vy) * 0.5 * delta
+		velocity.y = next_vy
+
+	velocity.x = horizontal.x
+	velocity.z = horizontal.y
+	_move_vertical(vertical_distance)
+	var hit_wall := move_aabb(Vector3(velocity.x * delta, 0.0, velocity.z * delta),
+		wants_sneak and not in_water and not is_crawling)
+	if hit_wall and movement_sprinting and not in_water:
+		sprint_blocked = true
+		is_sprint_active = false
+		movement_sprinting = false
+
+	# Camera bob is driven by distance actually travelled, not attempted motion.
+	var moved := Vector2(global_position.x - start_pos.x, global_position.z - start_pos.z).length()
+	var stepping := on_floor and moved > 0.0001 and not in_water
+	if stepping:
+		distance_walked += moved
+		if distance_walked - last_step_distance >= (0.9 if movement_sprinting else 1.25):
+			last_step_distance = distance_walked
+			if not sneaking and not is_crawling:
+				var block_id: int = world.get_block_id(global_position - Vector3.UP * 0.1) if world else -1
+				_play_sfx(sfx_footsteps, snd_stone if block_id == 2 else snd_grass)
+	var bob_target := minf(moved / delta / SPEED_WALK, 1.2) if stepping else 0.0
+	bob_strength = lerpf(bob_strength, bob_target, 1.0 - exp(-12.0 * delta))
+	var eye_y := LOW_HEAD_Y if is_swimming or is_crawling else (SNEAK_HEAD_Y if sneaking else STAND_HEAD_Y)
+	head.position.y = minf(lerpf(head.position.y, eye_y, 1.0 - exp(-14.0 * delta)), current_height - 0.08)
+	bob_offset_y = sin(distance_walked * 3.0) * 0.035 * bob_strength
+	bob_offset_x = sin(distance_walked * 1.5) * 0.025 * bob_strength
+	camera.position.y = lerpf(camera.position.y, bob_offset_y, 1.0 - exp(-14.0 * delta))
+	camera.position.x = lerpf(camera.position.x, bob_offset_x, 1.0 - exp(-14.0 * delta))
+	var target_fov := SPRINT_FOV if movement_sprinting else NORMAL_FOV
+	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
 
 func _process(delta: float) -> void:
 	if is_loading:
