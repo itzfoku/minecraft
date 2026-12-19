@@ -3,6 +3,9 @@ extends Node3D
 const CHUNK_SIZE: int = 16
 const CHUNK_HEIGHT: int = 96
 const LEGACY_HEIGHT: int = 64
+const Items = preload("res://craft_items.gd")
+const Furnace = preload("res://furnace.gd")
+var furnaces := {}
 const Terrain = preload("res://terrain_generator.gd")
 const Blocks = preload("res://terrain_blocks.gd")
 var chunk_height := CHUNK_HEIGHT
@@ -57,6 +60,7 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 
+	_load_furnaces()
 	_init_materials_and_mesh_lib()
 
 	noise.noise_type = FastNoiseLite.TYPE_PERLIN
@@ -167,6 +171,13 @@ func _init_materials_and_mesh_lib() -> void:
 		mesh_library.set_item_mesh(id, box_mesh)
 		mesh_library.set_item_shapes(id, [shape, Transform3D()])
 
+	for id in range(Items.STICK, Items.LAST_ID + 1):
+		mesh_library.create_item(id)
+		mesh_library.set_item_mesh(id, Items.mesh_for(id))
+		if Items.is_block(id):
+			mesh_library.set_item_shapes(id, [shape, Transform3D()])
+			materials["natural_%d" % id] = Items.mesh_for(id).material
+
 func _setup_environment_and_sun() -> void:
 	var existing_sun := get_node_or_null("Sun")
 	if existing_sun:
@@ -247,6 +258,9 @@ func _process(delta: float) -> void:
 			_place_initial_player()
 		player.finish_loading()
 
+	for pos in furnaces:
+		if loaded_chunks.has(Vector2i(floori(pos.x / 16.0), floori(pos.z / 16.0))) and get_block_id(Vector3(pos)) == Items.FURNACE:
+			Furnace.tick(furnaces[pos], delta)
 	torch_light_timer -= delta
 	if torch_light_timer <= 0.0:
 		torch_light_timer = 0.35
@@ -338,6 +352,8 @@ func get_block_id(global_pos: Vector3) -> int:
 	return chunk_data[idx]
 
 func set_block_id(global_pos: Vector3, block_id: int) -> void:
+	if block_id != -1 and not Items.is_block(block_id):
+		return
 	var gx: int = int(floor(global_pos.x))
 	var gy: int = int(floor(global_pos.y))
 	var gz: int = int(floor(global_pos.z))
@@ -703,6 +719,7 @@ func _load_chunk(chunk_pos: Vector2) -> bool:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_furnaces()
 		for chunk_pos in dirty_chunks.keys():
 			_save_chunk(chunk_pos)
 		get_tree().quit()
@@ -728,3 +745,34 @@ func _create_water_material() -> StandardMaterial3D:
 	mat.roughness = 0.45
 	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	return mat
+
+func get_furnace(pos: Vector3i) -> Dictionary:
+	if not furnaces.has(pos):
+		furnaces[pos] = Furnace.create()
+	return furnaces[pos]
+
+func empty_furnace(pos: Vector3i) -> bool:
+	if not furnaces.has(pos):
+		return true
+	for group in ["input", "fuel", "output"]:
+		if furnaces[pos][group][0].count > 0:
+			return false
+	furnaces.erase(pos)
+	return true
+
+func save_furnaces() -> void:
+	var file := FileAccess.open(save_root + "/furnaces.tmp", FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_var(furnaces)
+	file.close()
+	DirAccess.rename_absolute(save_root + "/furnaces.tmp", save_root + "/furnaces.dat")
+
+func _load_furnaces() -> void:
+	var file := FileAccess.open(save_root + "/furnaces.dat", FileAccess.READ)
+	if file:
+		var data = file.get_var()
+		if data is Dictionary:
+			for pos in data:
+				if pos is Vector3i and Furnace.valid(data[pos]):
+					furnaces[pos] = data[pos]

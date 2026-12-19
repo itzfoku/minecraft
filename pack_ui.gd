@@ -1,5 +1,15 @@
 extends CanvasLayer
 
+const Items = preload("res://craft_items.gd")
+const Crafting = preload("res://crafting.gd")
+var recipe_button: Button
+var recipe_overlay: Panel
+var recipe_choice: OptionButton
+var recipe_preview: GridContainer
+var recipe_output: Label
+var recipe_status: Label
+var furnace_labels: Array = []
+var cook_bar: ProgressBar
 const Blocks = preload("res://terrain_blocks.gd")
 
 const ITEM_NAMES := ["", "Земля", "Камень", "Доски", "Стекло", "Бревно", "Листва", "Факел", "Вода", "Верстак"]
@@ -37,11 +47,15 @@ var bar_normal := _inset(Color("424238e8"), Color("24271f"), Color("96917a"))
 var bar_active := _inset(Color("5b5948"), Color("9b7139"), GOLD, 3)
 
 func _item_name(id: int) -> String:
+	if id >= Items.STICK:
+		return Items.name_of(id)
 	if id >= Blocks.SAND and id <= Blocks.BEDROCK:
 		return Blocks.NAMES[id - Blocks.SAND]
 	return ITEM_NAMES[id] if id >= 0 and id < ITEM_NAMES.size() else "?"
 
 func _item_icon(id: int) -> Texture2D:
+	if id >= Items.STICK:
+		return Items.icon(id)
 	if id >= Blocks.SAND and id <= Blocks.BEDROCK:
 		return Blocks.texture(id)
 	if id == 7:
@@ -183,6 +197,17 @@ func setup(owner_player) -> void:
 	_text(panel, "→", Vector2(328,112), 27, ACCENT)
 	result = _slot(panel, "result", 0, 54)
 	result.position = Vector2(387,104)
+	grids.furnace_input = _grid(panel, "furnace_input", Vector2(276,77), 1, 1)
+	grids.furnace_fuel = _grid(panel, "furnace_fuel", Vector2(276,139), 1, 1)
+	furnace_labels.append(_text(panel, "Сырьё", Vector2(203,90), 13, INK))
+	furnace_labels.append(_text(panel, "Топливо", Vector2(203,151), 13, INK))
+	cook_bar = ProgressBar.new()
+	cook_bar.position = Vector2(334,165)
+	cook_bar.size = Vector2(111,16)
+	cook_bar.max_value = 4.0
+	cook_bar.show_percentage = false
+	panel.add_child(cook_bar)
+	_build_recipe_guide()
 	_text(panel, "Рюкзак", Vector2(30,206), 15, INK)
 	prompt = _text(panel, "", Vector2(125,206), 14, ACCENT)
 	prompt.size.x = 333
@@ -218,15 +243,22 @@ func announce(id: int) -> void:
 		name_fade.tween_interval(1.1)
 		name_fade.tween_property(item_name, "modulate:a", 0.0, 0.35)
 
-func show_pack(open: bool, bench: bool) -> void:
+func show_pack(open: bool, bench: bool, furnace := false) -> void:
 	hovered = null
 	shade.visible = open
 	item_name.hide()
 	bar.visible = not open and player.settings.values.show_hotbar
 	aim.visible = not open and player.settings.values.crosshair
-	grids.craft.visible = not bench
-	grids.bench.visible = bench
-	heading.text = "Верстак" if bench else "Крафт"
+	grids.craft.visible = not bench and not furnace
+	grids.bench.visible = bench and not furnace
+	grids.furnace_input.visible = furnace
+	grids.furnace_fuel.visible = furnace
+	for node in furnace_labels:
+		node.visible = furnace
+	cook_bar.visible = furnace
+	recipe_button.visible = not furnace
+	recipe_overlay.hide()
+	heading.text = "Печь" if furnace else ("Верстак" if bench else "Крафт")
 	portrait.render_target_update_mode = SubViewport.UPDATE_ALWAYS if open else SubViewport.UPDATE_DISABLED
 
 func apply_preferences() -> void:
@@ -296,6 +328,9 @@ func refresh() -> void:
 			for i in range(items.size()):
 				_display(grid.get_child(i), items[i])
 	_display(result, player.craft_result)
+	if player.using_furnace:
+		cook_bar.value = player.active_furnace.progress
+		cook_bar.tooltip_text = "Топливо: %.1f с" % player.active_furnace.burn
 	if cursor.visible:
 		_display(cursor, player.held_item)
 	_hint()
@@ -306,3 +341,70 @@ func animate(delta: float) -> void:
 		cursor.position = (mouse + Vector2(7,7)).clamp(Vector2.ZERO, get_viewport().get_visible_rect().size - cursor.size)
 	var gaze := (panel.get_local_mouse_position() - Vector2(104, 125)) / Vector2(210,220)
 	player.explorer.animate(delta, gaze.clamp(-Vector2.ONE, Vector2.ONE))
+
+func _build_recipe_guide() -> void:
+	recipe_button = Button.new()
+	recipe_button.text = "Рецепты"
+	recipe_button.position = Vector2(162,9)
+	recipe_button.size = Vector2(112,28)
+	recipe_button.pressed.connect(_toggle_recipe_guide)
+	panel.add_child(recipe_button)
+	recipe_overlay = _panel(panel, Vector2(23,45), Vector2(442,157), _style(Color("e3d4b5"), Color("79613b"), 2, 0))
+	recipe_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	recipe_overlay.z_index = 2
+	recipe_choice = OptionButton.new()
+	recipe_choice.position = Vector2(142,9)
+	recipe_choice.size = Vector2(290,32)
+	recipe_choice.item_selected.connect(_preview_recipe)
+	recipe_overlay.add_child(recipe_choice)
+	recipe_preview = GridContainer.new()
+	recipe_preview.columns = 3
+	recipe_preview.position = Vector2(10,10)
+	recipe_preview.add_theme_constant_override("h_separation", 2)
+	recipe_preview.add_theme_constant_override("v_separation", 2)
+	recipe_overlay.add_child(recipe_preview)
+	for i in range(9):
+		var cell := _slot(recipe_preview, "preview", i, 36)
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	recipe_output = _text(recipe_overlay, "", Vector2(142,45), 15, INK)
+	recipe_status = _text(recipe_overlay, "", Vector2(142,119), 12, INK)
+	var fill := Button.new()
+	fill.position = Vector2(142,79)
+	fill.size = Vector2(290,34)
+	fill.text = "Заполнить сетку"
+	fill.pressed.connect(_fill_from_guide)
+	recipe_overlay.add_child(fill)
+	recipe_overlay.hide()
+
+func _toggle_recipe_guide() -> void:
+	if recipe_overlay.visible:
+		recipe_overlay.hide()
+		return
+	recipe_choice.clear()
+	var width := 3 if player.using_bench else 2
+	var recipes := Crafting.recipes()
+	for i in range(recipes.size()):
+		var recipe: Dictionary = recipes[i]
+		if recipe.pattern.size() <= width and recipe.pattern[0].size() <= width:
+			recipe_choice.add_item(_item_name(recipe.id) + " ×" + str(recipe.count), i)
+	recipe_overlay.show()
+	recipe_choice.select(0)
+	_preview_recipe(0)
+
+func _preview_recipe(index: int) -> void:
+	var recipe: Dictionary = Crafting.recipes()[recipe_choice.get_item_id(index)]
+	var pattern: Array = recipe.pattern
+	for i in range(9):
+		var y := i / 3
+		var x := i % 3
+		var id: int = pattern[y][x] if y < pattern.size() and x < pattern[y].size() else 0
+		var display_id := 5 if id == Crafting.ANY_LOG else (Items.COAL if id == Crafting.ANY_COAL else id)
+		_display(recipe_preview.get_child(i), {"id":display_id,"count":1 if id != 0 else 0})
+	recipe_output.text = "→ " + _item_name(recipe.id) + " ×" + str(recipe.count)
+	recipe_status.text = "Понадобятся материалы из рюкзака"
+
+func _fill_from_guide() -> void:
+	if player.fill_recipe(recipe_choice.get_selected_id()):
+		recipe_overlay.hide()
+	else:
+		recipe_status.text = "Освободи сетку / не хватает материалов"

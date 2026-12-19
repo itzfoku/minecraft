@@ -27,14 +27,14 @@ No additional plugins are required.
 | Ctrl + W or double-tap W | Forward sprint / fast swimming in deep water |
 | Shift | Sneak / descend in water |
 | Left mouse button | Break a block |
-| Right mouse button | Place the selected block / open a workbench |
+| Right mouse button | Place the selected block / open a workbench or furnace |
 | 1–9 or mouse wheel | Select a hotbar slot |
 | E / Tab | Open or close the inventory |
 | Esc | Close the inventory or open the pause menu |
 
 ### Terrain generation v2
 
-The default world uses a separate seed and save directory, `user://saves_v2/`. The 96-block height leaves room for mountains and underground exploration. Nine biome types are selected from independently seeded climate, continental and relief fields: plains, forest, desert, taiga, snowfield, mountains, ocean, river and beach. River banks are blended into the surrounding terrain. Tree roots are determined in world coordinates, including roots outside the current chunk, so vegetation remains consistent across chunk boundaries. Three mineral deposits (coal, iron and copper ore) appear underground alongside 3D noise caves. Pine logs can also be crafted into planks. Ore processing, sand gravity, flowing water, health and survival progression are not yet implemented.
+The default world uses a separate seed and save directory, `user://saves_v2/`. The 96-block height leaves room for mountains and underground exploration. Nine biome types are selected from independently seeded climate, continental and relief fields: plains, forest, desert, taiga, snowfield, mountains, ocean, river and beach. River banks are blended into the surrounding terrain. Tree roots are determined in world coordinates, including roots outside the current chunk, so vegetation remains consistent across chunk boundaries. Three mineral deposits (coal, iron and copper ore) appear underground alongside 3D noise caves. Pine logs can also be crafted into planks. Coal ore drops coal; iron and copper ore can be processed in a furnace. Sand gravity, flowing water, health and full survival progression are not yet implemented.
 
 Fog follows the chunk radius, and sunlight, ambient lighting and the connected water surfaces have been adjusted for the new terrain. Solid chunk boundaries still retain their own faces for simple streaming; shared water sides are suppressed and a neighboring water mesh may be rebuilt after an edge edit.
 
@@ -71,16 +71,25 @@ The redesigned inventory uses a compact, light parchment-colored panel, square r
 - **Left-click:** pick up, place, merge or swap stacks.
 - **Right-click:** pick up the larger half of a stack or place one item at a time.
 - **Shift + left-click:** quickly transfer items between the backpack and hotbar.
-- The inventory has **27 backpack slots**, **9 hotbar slots** and a maximum stack size of **64**.
+- The inventory has **27 backpack slots**, **9 hotbar slots** and a maximum stack size of **64** (tools do not stack).
 - When closing the inventory, held items and crafting ingredients are returned to available storage. If a held item cannot fit, the inventory stays open; leftover crafting ingredients remain in their grid until space is available.
 - The original blocky explorer preview follows the mouse pointer and animates while the inventory is open. It has olive clothing, tan cuffs and a bare hand. The matching first-person arm shows the selected item, sways during movement and animates when breaking or placing blocks.
 
 | Recipe | Result |
 | --- | --- |
 | 1 deciduous or pine log | 4 planks |
+| 2 planks stacked vertically | 4 sticks |
 | 4 planks arranged in a 2×2 square | 1 workbench |
+| Coal or charcoal + stick | 4 torches |
+| 4 stone | 4 stone bricks |
+| 4 sand | 2 sandstone |
+| 8 stone around an empty center | 1 furnace |
 
-Place a workbench and right-click it to access the 3×3 grid. Both grids support the current recipes. More recipes and tools are planned.
+Place and right-click a workbench to access the 3×3 grid. The 27 recipes include wooden, stone, iron and copper pickaxes, axes, shovels, swords and hoes, with original pixel-art icons and extruded held/drop models. Patterns can be moved within a grid and mirrored horizontally. Click **Рецепты** to browse recipes that fit the active grid and **Заполнить сетку** to transfer ingredients from storage into an empty grid. Shift-click the result to craft as many complete batches as storage permits. Tool durability, mining speed bonuses and combat are not implemented yet.
+
+### Furnace
+
+Place the crafted furnace and right-click it. Add sand, a log or ore to the upper slot and wood, sticks, coal or charcoal to the lower slot. Each batch takes four seconds of fuel. The output slot accepts glass, charcoal, coal, and iron or copper ingots. Furnace contents and remaining burn time persist in `furnaces.dat` on inventory close or normal game exit; processing pauses while the chunk is unloaded. Empty the furnace before breaking it. Player inventory remains session-only.
 
 ## Current progress
 
@@ -90,7 +99,7 @@ Place a workbench and right-click it to access the 3×3 grid. Both grids support
 - [x] **First-person movement:** custom AABB voxel collision with subdivided vertical sweeps, directional sprint and wall cancellation, 1.25-block jumps with held-key repeat, crouch edge protection, low-space crawling, smooth camera motion and sprint FOV. Opening the inventory no longer suspends gravity.
 - [x] **Block interaction:** target highlighting within five blocks, breaking, placing and player-overlap checks.
 - [x] **Inventory and hotbar:** redesigned UI, stack splitting, merging, swapping, quick transfer and held-item display.
-- [x] **Basic crafting:** functional 2×2 and 3×3 crafting grids with log-to-planks and workbench recipes. Workbenches use block ID `9`, separate from logs (ID `5`).
+- [x] **Crafting and smelting:** 27 recipes, two grid sizes, mirrored/translated patterns, recipe guide and autofill, bulk crafting, 20 tools, furnace storage and original item models.
 - [x] **Avatar and viewmodel:** original procedural blocky character, cursor-following head movement, idle animation, matching first-person hand and swing animation.
 - [x] **Item drops:** rotating 3D pickups, terrain-aware landing, falling when support is removed, magnetic pickup and inventory capacity checks.
 - [x] **Performance optimization:** flat-index face checks, mesh instance reuse, single-chunk rebuilds, chunk queues updated on chunk crossings, and disabled portrait rendering while the inventory is closed.
@@ -136,6 +145,14 @@ All 23 terrain checks passed in Godot 4.8 (including seed determinism, biome cov
 
 ```sh
 godot --headless --path . --script res://tests/terrain_test.gd
+```
+
+### Crafting regression tests
+
+All 47 crafting checks passed, including translated and mirrored recipes, cursor capacity, batch crafting, autofill, guide filtering, tool stacking, models and furnace processing/persistence. The 30 movement, 26 settings and 23 terrain checks also passed (126 total).
+
+```sh
+godot --headless --path . --script res://tests/crafting_test.gd
 ```
 
 ## Terrain v2 screenshots
@@ -200,7 +217,11 @@ Actual earlier in-game captures at 1280×720 from the inventory, torch and setti
 | `game_settings.gd` | Preference validation, persistence and input mappings |
 | `settings_menu.gd` | Pause and settings interface |
 | `tests/settings_test.gd` | Settings regression checks |
-| `pack_ui.gd` | Inventory, hotbar, crafting UI and item display |
+| `pack_ui.gd` | Inventory, hotbar, crafting, recipe guide, furnace UI and item display |
+| `crafting.gd` | Recipe matching, smelting recipes and fuel durations |
+| `craft_items.gd` | Item IDs, stack limits, original icons and meshes |
+| `furnace.gd` | Fuel and smelting state machine |
+| `tests/crafting_test.gd` | Crafting, recipe guide, item models and furnace regression checks |
 | `explorer.gd` | Procedural 3D avatar, first-person arm and animations |
 | `item_drop.gd` | Dropped-item motion, voxel terrain collision and pickup |
 
@@ -209,9 +230,9 @@ Actual earlier in-game captures at 1280×720 from the inventory, torch and setti
 | Feature | Description | Priority |
 | --- | --- | --- |
 | Player and inventory saves | Save player position, backpack, hotbar and crafting contents. | High |
-| Crafting expansion | Add tools, building materials and torch recipes with a scalable recipe system. | High |
+| Tool progression | Introduce mining speed, durability, harvesting requirements and repairs. | High |
 | Lighting and audio | Improve lighting, add wall-mounted torches and support rules, replace placeholder audio and add meaningful sound feedback. | High |
-| World generation | Expand cave entrances, biome vegetation, ore processing and underground variety. | Medium |
+| World generation | Expand cave entrances, biome vegetation and underground variety. | Medium |
 | Rendering and streaming | Cull shared chunk boundary faces, improve raycasting, and profile graphical FPS on actual hardware. | Medium |
 | Game menus | Add a title screen and world selection; expand the existing pause and settings menus. | Medium |
 | Survival and exploration | Add a day/night cycle, health, environmental challenges and original creatures. | Low |

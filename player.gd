@@ -80,6 +80,9 @@ var inventory: Array = []
 var craft_input: Array = []
 var workbench_grid: Array = []
 var using_bench := false
+var using_furnace := false
+var active_furnace := {}
+var furnace_refresh := 0.0
 var craft_result: Dictionary = {"id": 0, "count": 0}
 var held_item: Dictionary = {"id": 0, "count": 0}
 var hotbar: Array = []
@@ -239,6 +242,8 @@ func _create_selection_box() -> MeshInstance3D:
 	box_inst.hide()
 	return box_inst
 
+const Items = preload("res://craft_items.gd")
+const Crafting = preload("res://crafting.gd")
 const STACK_LIMIT := 64
 const LOG := 5
 const PINE_LOG := 14
@@ -255,6 +260,8 @@ func slots(group: String) -> Array:
 		"hotbar": return hotbar
 		"craft": return craft_input
 		"bench": return workbench_grid
+		"furnace_input": return active_furnace.get("input", [])
+		"furnace_fuel": return active_furnace.get("fuel", [])
 	return []
 
 # Fill partial stacks first. Keep any overflow with its original owner.
@@ -270,7 +277,9 @@ func _deposit(stack: Dictionary, destinations: Array) -> void:
 					continue
 				if cell.count > 0 and cell.id != stack.id:
 					continue
-				var amount := mini(stack.count, STACK_LIMIT - cell.count)
+				var amount := mini(stack.count, Items.stack_limit(stack.id) - cell.count)
+				if amount <= 0:
+					continue
 				cell.id = stack.id
 				cell.count += amount
 				stack.count -= amount
@@ -282,7 +291,7 @@ func slot_click(group: String, index: int, right: bool, quick: bool) -> void:
 	if not is_inventory_open:
 		return
 	if group == "result":
-		_take_result()
+		_take_result(quick and not right)
 	else:
 		var cells := slots(group)
 		if index < 0 or index >= cells.size():
@@ -290,7 +299,7 @@ func slot_click(group: String, index: int, right: bool, quick: bool) -> void:
 		var cell: Dictionary = cells[index]
 		if quick and not right and held_item.count == 0:
 			var targets := [inventory] if group == "hotbar" else [hotbar]
-			if group in ["craft", "bench"]:
+			if group in ["craft", "bench", "furnace_input", "furnace_fuel"]:
 				targets = [hotbar, inventory]
 			_deposit(cell, targets)
 		elif held_item.count == 0:
@@ -301,7 +310,7 @@ func slot_click(group: String, index: int, right: bool, quick: bool) -> void:
 				if cell.count == 0:
 					cells[index] = _empty()
 		elif cell.count == 0 or cell.id == held_item.id:
-			var amount := mini(1 if right else held_item.count, STACK_LIMIT - cell.count)
+			var amount := mini(1 if right else held_item.count, Items.stack_limit(held_item.id) - cell.count)
 			cell.id = held_item.id
 			cell.count += amount
 			held_item.count -= amount
@@ -313,38 +322,86 @@ func slot_click(group: String, index: int, right: bool, quick: bool) -> void:
 	_update_inventory_ui()
 
 func _check_recipe() -> void:
-	craft_result = _empty()
+	if using_furnace:
+		craft_result = active_furnace.output[0].duplicate()
+	else:
+		craft_result = Crafting.match_recipe(workbench_grid if using_bench else craft_input, 3 if using_bench else 2)
+
+func _capacity(id: int) -> int:
+	var total := 0
+	for cells in [hotbar, inventory]:
+		for cell in cells:
+			if cell.count == 0 or cell.id == id:
+				total += maxi(0, Items.stack_limit(id) - cell.count)
+	return total
+
+func _take_result(quick := false) -> void:
+	_check_recipe()
+	while craft_result.count > 0:
+		var product := craft_result.duplicate()
+		if quick:
+			if _capacity(product.id) < product.count:
+				return
+			_deposit(product, [hotbar, inventory])
+		else:
+			if held_item.count > 0 and held_item.id != product.id:
+				return
+			if held_item.count + product.count > Items.stack_limit(product.id):
+				return
+			held_item.id = product.id
+			held_item.count += product.count
+		if using_furnace:
+			active_furnace.output[0] = _empty()
+		else:
+			for cell in (workbench_grid if using_bench else craft_input):
+				if cell.count > 0:
+					cell.count -= 1
+					if cell.count == 0:
+						cell.id = 0
+		_check_recipe()
+		if not quick:
+			return
+
+func fill_recipe(index: int) -> bool:
+	if not is_inventory_open or using_furnace or held_item.count > 0:
+		return false
+	var recipes := Crafting.recipes()
+	if index < 0 or index >= recipes.size():
+		return false
 	var cells := workbench_grid if using_bench else craft_input
 	var width := 3 if using_bench else 2
-	var used: Array[int] = []
-	for i in range(cells.size()):
-		if cells[i].count > 0:
-			used.append(i)
-	if used.size() == 1 and cells[used[0]].id in [LOG, PINE_LOG]:
-		craft_result = {"id": PLANKS, "count": 4}
-	elif used.size() == 4:
-		var first := used[0]
-		if first % width == width - 1 or used != [first, first+1, first+width, first+width+1]:
-			return
-		for i in used:
-			if cells[i].id != PLANKS:
-				return
-		craft_result = {"id": BENCH, "count": 1}
-
-func _take_result() -> void:
-	_check_recipe()
-	if craft_result.count == 0 or held_item.count + craft_result.count > STACK_LIMIT:
-		return
-	if held_item.count > 0 and held_item.id != craft_result.id:
-		return
-	held_item.id = craft_result.id
-	held_item.count += craft_result.count
-	var cells := workbench_grid if using_bench else craft_input
+	var pattern: Array = recipes[index].pattern
+	if pattern.size() > width or pattern[0].size() > width:
+		return false
 	for cell in cells:
 		if cell.count > 0:
-			cell.count -= 1
-			if cell.count == 0:
-				cell.id = 0
+			return false
+	var sources := hotbar + inventory
+	var counts: Array[int] = []
+	for cell in sources:
+		counts.append(cell.count)
+	var plan := []
+	for y in range(pattern.size()):
+		for x in range(pattern[y].size()):
+			var wanted: int = pattern[y][x]
+			if wanted == 0:
+				continue
+			var found := -1
+			for i in range(sources.size()):
+				if counts[i] > 0 and Crafting.accepts(wanted, sources[i].id):
+					found = i
+					break
+			if found == -1:
+				return false
+			counts[found] -= 1
+			plan.append([y * width + x, found, sources[found].id])
+	for entry in plan:
+		cells[entry[0]] = {"id":entry[2], "count":1}
+		sources[entry[1]].count -= 1
+		if sources[entry[1]].count == 0:
+			sources[entry[1]].id = 0
+	_update_inventory_ui()
+	return true
 
 func _update_inventory_ui() -> void:
 	if is_inventory_open:
@@ -357,7 +414,7 @@ func _update_inventory_ui() -> void:
 		held_mesh.mesh = world.mesh_library.get_item_mesh(selected) if selected > 0 and world else null
 		held_mesh.visible = held_mesh.mesh != null
 		held_mesh.scale = Vector3.ONE * 0.155
-		if selected == 7:
+		if selected == 7 or selected >= Items.STICK and not Items.is_block(selected):
 			held_mesh.scale = Vector3.ONE * 0.26
 		equip_offset = 0.075
 
@@ -372,7 +429,7 @@ func add_to_inventory(id: int) -> bool:
 func _pickup_item(item_id: int) -> void:
 	add_to_inventory(item_id)
 
-func _toggle_inventory(bench := false) -> void:
+func _toggle_inventory(bench := false, furnace := false) -> void:
 	if is_inventory_open:
 		_deposit(held_item, [hotbar, inventory])
 		if held_item.count > 0:
@@ -380,10 +437,16 @@ func _toggle_inventory(bench := false) -> void:
 			pack.prompt.text = "Нет места. Положи предмет в слот"
 			return
 		# Leftover ingredients stay in their grid when the backpack is full.
-		for cell in (workbench_grid if using_bench else craft_input):
-			_deposit(cell, [hotbar, inventory])
+		if not using_furnace:
+			for cell in (workbench_grid if using_bench else craft_input):
+				_deposit(cell, [hotbar, inventory])
+		else:
+			world.save_furnaces()
 	is_inventory_open = not is_inventory_open
 	using_bench = is_inventory_open and bench
+	using_furnace = is_inventory_open and furnace
+	if not using_furnace:
+		active_furnace = {}
 	is_sprint_active = false
 	sprint_blocked = false
 	last_w_press_time = -1000
@@ -391,7 +454,7 @@ func _toggle_inventory(bench := false) -> void:
 	hand_pivot.visible = not is_inventory_open
 	selection_box.hide()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if is_inventory_open else Input.MOUSE_MODE_CAPTURED
-	pack.show_pack(is_inventory_open, using_bench)
+	pack.show_pack(is_inventory_open, using_bench, using_furnace)
 	_update_inventory_ui()
 
 func _input(event: InputEvent) -> void:
@@ -457,12 +520,14 @@ func _break_target() -> void:
 		var broken_id: int = hit_res.id
 		if broken_id != -1 and broken_id != 8 and broken_id != BEDROCK:
 			if world:
+				if broken_id == Items.FURNACE and not world.empty_furnace(target_pos):
+					return
 				world.set_block_id(Vector3(target_pos), -1)
 			swing_hand()
 
 			var drop_script = preload("res://item_drop.gd")
 			var drop = drop_script.new()
-			drop.block_id = broken_id
+			drop.block_id = Items.COAL if broken_id == 16 else broken_id
 			if world and "mesh_library" in world:
 				drop.mesh_library = world.mesh_library
 			var root_node = get_tree().current_scene if get_tree().current_scene else get_parent()
@@ -481,9 +546,14 @@ func _place_target() -> void:
 			_toggle_inventory(true)
 			return
 
+		if target_block == Items.FURNACE and world:
+			active_furnace = world.get_furnace(target_pos)
+			_toggle_inventory(false, true)
+			return
+
 		if active_hotbar_slot >= 0 and active_hotbar_slot < hotbar.size():
 			var active_item = hotbar[active_hotbar_slot]
-			if active_item.id != 0:
+			if active_item.id != 0 and Items.is_block(active_item.id):
 				var place_grid_pos: Vector3i = hit_res.place_pos
 				if world and world.get_block_id(Vector3(place_grid_pos)) in [-1, 8] and (active_item.id == 7 or not _overlaps_player_aabb(place_grid_pos)):
 					if world:
@@ -804,6 +874,12 @@ func _process(delta: float) -> void:
 	if is_loading:
 		return
 	if is_inventory_open:
+		if using_furnace:
+			furnace_refresh -= delta
+			if furnace_refresh <= 0.0:
+				furnace_refresh = 0.12
+				_check_recipe()
+				pack.refresh()
 		pack.animate(delta)
 		return
 	sway = sway.lerp(Vector2.ZERO, 1.0 - exp(-9.0 * delta))
