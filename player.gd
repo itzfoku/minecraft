@@ -59,8 +59,9 @@ var bob_offset_y: float = 0.0
 var bob_offset_x: float = 0.0
 
 # FOV
-const NORMAL_FOV: float = 75.0
-const SPRINT_FOV: float = 85.0
+var normal_fov: float = 75.0
+var settings = preload("res://game_settings.gd").new()
+var settings_menu = preload("res://settings_menu.gd").new()
 
 # Рамка выделения блока и выбор блока (Хотбар / Инвентарь)
 var swing_tween: Tween
@@ -94,6 +95,7 @@ var last_step_distance: float = 0.0
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	settings.load_settings()
 
 	snd_grass = _load_audio_stream("res://grass_step.ogg")
 	snd_stone = _load_audio_stream("res://stone_step.ogg")
@@ -113,7 +115,7 @@ func _ready() -> void:
 		world = get_tree().current_scene
 
 	if camera != null:
-		camera.fov = NORMAL_FOV
+		camera.fov = normal_fov
 		if ray_cast == null:
 			ray_cast = RayCast3D.new()
 			ray_cast.name = "RayCast3D"
@@ -147,6 +149,10 @@ func _ready() -> void:
 	pack.name = "PackUI"
 	add_child(pack)
 	pack.setup(self)
+	settings_menu.name = "SettingsMenu"
+	add_child(settings_menu)
+	settings_menu.setup(self, settings)
+	apply_settings.call_deferred()
 
 	# Экран загрузки мира (Building Terrain)
 	var loading_ui := CanvasLayer.new()
@@ -389,110 +395,137 @@ func _toggle_inventory(bench := false) -> void:
 func _input(event: InputEvent) -> void:
 	if is_loading:
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		var key_code: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
-		if key_code == KEY_E or key_code == KEY_TAB or (is_inventory_open and key_code == KEY_ESCAPE):
+	var escape: bool = event is InputEventKey and event.pressed and not event.echo and (event.physical_keycode == KEY_ESCAPE or event.keycode == KEY_ESCAPE)
+	if escape:
+		if is_inventory_open:
 			_toggle_inventory()
-			get_viewport().set_input_as_handled()
+		else:
+			settings_menu.show_pause()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("inventory") or event.is_action_pressed("inventory_alt"):
+		_toggle_inventory()
+		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_loading:
+	if is_loading or is_inventory_open or settings_menu.open:
 		return
-	if not is_inventory_open:
-		if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			sway = (sway + event.relative * 0.00045).clamp(Vector2(-0.028,-0.025), Vector2(0.028,0.025))
-			rotate_y(-event.relative.x * mouse_sensitivity)
-			head.rotate_x(-event.relative.y * mouse_sensitivity)
-			head.rotation.x = clamp(head.rotation.x, deg_to_rad(-89.0), deg_to_rad(89.0))
-		
-		if event.is_action_pressed("ui_cancel"):
-			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-				mouse_released = true
-				is_sprint_active = false
-				last_w_press_time = -1000
-			else:
-				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-				mouse_released = false
-		
-		if event is InputEventMouseButton and event.pressed:
-			if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-				active_hotbar_slot = (active_hotbar_slot - 1 + 9) % 9
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		sway = (sway + event.relative * 0.00045).clamp(Vector2(-0.028,-0.025), Vector2(0.028,0.025))
+		rotate_y(-event.relative.x * mouse_sensitivity)
+		head.rotate_x(event.relative.y * mouse_sensitivity * (1.0 if settings.values.invert_y else -1.0))
+		head.rotation.x = clamp(head.rotation.x, deg_to_rad(-89.0), deg_to_rad(89.0))
+	if mouse_released and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		mouse_released = false
+		return
+	if event.is_action_pressed("hotbar_previous"):
+		active_hotbar_slot = (active_hotbar_slot - 1 + 9) % 9
+		_update_inventory_ui()
+	elif event.is_action_pressed("hotbar_next"):
+		active_hotbar_slot = (active_hotbar_slot + 1) % 9
+		_update_inventory_ui()
+	elif event.is_action_pressed("break_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_break_target()
+	elif event.is_action_pressed("place_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_place_target()
+	else:
+		for i in range(9):
+			if event.is_action_pressed("hotbar_" + str(i + 1)):
+				active_hotbar_slot = i
 				_update_inventory_ui()
-			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-				active_hotbar_slot = (active_hotbar_slot + 1) % 9
-				_update_inventory_ui()
-			elif event.button_index == MOUSE_BUTTON_LEFT:
-				if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-					mouse_released = false
-				else:
-					var hit_res = raycast_voxel(5.0)
-					if hit_res.hit:
-						var target_pos: Vector3i = hit_res.block_pos
-						if target_pos.y < 0:
-							return # Запрещаем ломать хардкодный пол
-						var broken_id: int = hit_res.id
-						if broken_id != -1 and broken_id != 8:
-							if world:
-								world.set_block_id(Vector3(target_pos), -1)
-							swing_hand()
+				break
 
-							var drop_script = preload("res://item_drop.gd")
-							var drop = drop_script.new()
-							drop.block_id = broken_id
-							if world and "mesh_library" in world:
-								drop.mesh_library = world.mesh_library
-							var root_node = get_tree().current_scene if get_tree().current_scene else get_parent()
-							root_node.add_child(drop)
-							drop.global_position = Vector3(target_pos) + Vector3(0.5, 0.5, 0.5)
-							drop.apply_central_impulse(Vector3(randf_range(-2, 2), 3, randf_range(-2, 2)))
-
-							_play_sfx(sfx_blocks, snd_grass)
-			elif event.button_index == MOUSE_BUTTON_RIGHT:
-				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-					var hit_res = raycast_voxel(5.0)
-					if hit_res.hit:
-						var target_pos: Vector3i = hit_res.block_pos
-						var target_block: int = hit_res.id
-						if target_block == BENCH:
-							_toggle_inventory(true)
-							return
-
-						if active_hotbar_slot >= 0 and active_hotbar_slot < hotbar.size():
-							var active_item = hotbar[active_hotbar_slot]
-							if active_item.id != 0:
-								var place_grid_pos: Vector3i = hit_res.place_pos
-								if world and world.get_block_id(Vector3(place_grid_pos)) in [-1, 8] and (active_item.id == 7 or not _overlaps_player_aabb(place_grid_pos)):
-									if world:
-										world.set_block_id(Vector3(place_grid_pos), active_item.id)
-									swing_hand()
-									_play_sfx(sfx_blocks, snd_grass)
-									active_item.count -= 1
-									if active_item.count <= 0:
-										hotbar[active_hotbar_slot] = {"id": 0, "count": 0}
-									_update_inventory_ui()
-
-		if event is InputEventKey and event.pressed and not event.echo:
-			var key_code: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
-			if (key_code >= KEY_1 and key_code <= KEY_9) or (event.keycode >= KEY_1 and event.keycode <= KEY_9):
-				var num = key_code - KEY_1 if (key_code >= KEY_1 and key_code <= KEY_9) else (event.keycode - KEY_1)
-				active_hotbar_slot = num
-				_update_inventory_ui()
-
-		# Спринт на двойное W
-		var is_w_pressed = event.is_action_pressed("move_forward") or (event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_W)
-		if is_w_pressed and not mouse_released:
-			var current_time = Time.get_ticks_msec()
-			if current_time - last_w_press_time < 250:
-				is_sprint_active = true
-				sprint_blocked = false
-			last_w_press_time = current_time
-
-		var is_w_released = event.is_action_released("move_forward") or (event is InputEventKey and not event.pressed and event.physical_keycode == KEY_W)
-		if is_w_released:
-			is_sprint_active = false
+	if event.is_action_pressed("move_forward") and not mouse_released and settings.values.double_tap_sprint:
+		var now := Time.get_ticks_msec()
+		if now - last_w_press_time < 250:
+			is_sprint_active = true
 			sprint_blocked = false
+		last_w_press_time = now
+	if event.is_action_released("move_forward"):
+		is_sprint_active = false
+		sprint_blocked = false
+
+func _break_target() -> void:
+	var hit_res = raycast_voxel(5.0)
+	if hit_res.hit:
+		var target_pos: Vector3i = hit_res.block_pos
+		if target_pos.y < 0:
+			return # Запрещаем ломать хардкодный пол
+		var broken_id: int = hit_res.id
+		if broken_id != -1 and broken_id != 8:
+			if world:
+				world.set_block_id(Vector3(target_pos), -1)
+			swing_hand()
+
+			var drop_script = preload("res://item_drop.gd")
+			var drop = drop_script.new()
+			drop.block_id = broken_id
+			if world and "mesh_library" in world:
+				drop.mesh_library = world.mesh_library
+			var root_node = get_tree().current_scene if get_tree().current_scene else get_parent()
+			root_node.add_child(drop)
+			drop.global_position = Vector3(target_pos) + Vector3(0.5, 0.5, 0.5)
+			drop.apply_central_impulse(Vector3(randf_range(-2, 2), 3, randf_range(-2, 2)))
+
+			_play_sfx(sfx_blocks, snd_grass)
+
+func _place_target() -> void:
+	var hit_res = raycast_voxel(5.0)
+	if hit_res.hit:
+		var target_pos: Vector3i = hit_res.block_pos
+		var target_block: int = hit_res.id
+		if target_block == BENCH:
+			_toggle_inventory(true)
+			return
+
+		if active_hotbar_slot >= 0 and active_hotbar_slot < hotbar.size():
+			var active_item = hotbar[active_hotbar_slot]
+			if active_item.id != 0:
+				var place_grid_pos: Vector3i = hit_res.place_pos
+				if world and world.get_block_id(Vector3(place_grid_pos)) in [-1, 8] and (active_item.id == 7 or not _overlaps_player_aabb(place_grid_pos)):
+					if world:
+						world.set_block_id(Vector3(place_grid_pos), active_item.id)
+					swing_hand()
+					_play_sfx(sfx_blocks, snd_grass)
+					active_item.count -= 1
+					if active_item.count <= 0:
+						hotbar[active_hotbar_slot] = {"id": 0, "count": 0}
+					_update_inventory_ui()
+
+
+func apply_settings() -> void:
+	var opts: Dictionary = settings.values
+	normal_fov = float(opts.fov)
+	mouse_sensitivity = 0.003 * float(opts.sensitivity) / 100.0
+	if settings_menu.open or is_loading:
+		camera.fov = normal_fov
+	if not opts.double_tap_sprint:
+		is_sprint_active = false
+		last_w_press_time = -1000
+	Engine.max_fps = int(opts.max_fps)
+	var viewport := get_viewport()
+	match int(opts.msaa):
+		2: viewport.msaa_3d = Viewport.MSAA_2X
+		4: viewport.msaa_3d = Viewport.MSAA_4X
+		_: viewport.msaa_3d = Viewport.MSAA_DISABLED
+	if DisplayServer.get_name() != "headless":
+		var mode := DisplayServer.WINDOW_MODE_FULLSCREEN if opts.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
+		var current_mode := DisplayServer.window_get_mode()
+		if (current_mode in [DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN]) != bool(opts.fullscreen):
+			DisplayServer.window_set_mode(mode)
+		var sync := DisplayServer.VSYNC_ENABLED if opts.vsync else DisplayServer.VSYNC_DISABLED
+		if DisplayServer.window_get_vsync_mode() != sync:
+			DisplayServer.window_set_vsync_mode(sync)
+	AudioServer.set_bus_mute(0, int(opts.master_volume) == 0)
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(float(opts.master_volume) / 100.0, 0.0001)))
+	var sfx_db := linear_to_db(maxf(float(opts.effects_volume) / 100.0, 0.0001))
+	sfx_footsteps.volume_db = sfx_db
+	sfx_blocks.volume_db = sfx_db
+	if world and world.has_method("apply_graphics"):
+		world.apply_graphics(int(opts.render_distance), bool(opts.shadows), float(opts.brightness) / 100.0)
+	if pack and pack.bar:
+		pack.apply_preferences()
 
 func swing_hand() -> void:
 	if swing_tween and swing_tween.is_valid():
@@ -754,7 +787,7 @@ func _physics_process(delta: float) -> void:
 			if not sneaking and not is_crawling:
 				var block_id: int = world.get_block_id(global_position - Vector3.UP * 0.1) if world else -1
 				_play_sfx(sfx_footsteps, snd_stone if block_id == 2 else snd_grass)
-	var bob_target := minf(moved / delta / SPEED_WALK, 1.2) if stepping else 0.0
+	var bob_target := minf(moved / delta / SPEED_WALK, 1.2) if stepping and settings.values.view_bob else 0.0
 	bob_strength = lerpf(bob_strength, bob_target, 1.0 - exp(-12.0 * delta))
 	var eye_y := LOW_HEAD_Y if is_swimming or is_crawling else (SNEAK_HEAD_Y if sneaking else STAND_HEAD_Y)
 	head.position.y = minf(lerpf(head.position.y, eye_y, 1.0 - exp(-14.0 * delta)), current_height - 0.08)
@@ -762,7 +795,7 @@ func _physics_process(delta: float) -> void:
 	bob_offset_x = sin(distance_walked * 1.5) * 0.025 * bob_strength
 	camera.position.y = lerpf(camera.position.y, bob_offset_y, 1.0 - exp(-14.0 * delta))
 	camera.position.x = lerpf(camera.position.x, bob_offset_x, 1.0 - exp(-14.0 * delta))
-	var target_fov := SPRINT_FOV if movement_sprinting else NORMAL_FOV
+	var target_fov := minf(normal_fov + 10.0, 120.0) if movement_sprinting and settings.values.dynamic_fov else normal_fov
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
 
 func _process(delta: float) -> void:

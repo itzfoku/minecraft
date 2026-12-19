@@ -3,6 +3,7 @@ extends Node3D
 const CHUNK_SIZE: int = 16
 const CHUNK_HEIGHT: int = 64
 const RENDER_DISTANCE: int = 3
+var render_distance: int = RENDER_DISTANCE
 const TORCH_WIDTH := 0.16
 const TORCH_HEIGHT := 0.625
 const MAX_TORCH_LIGHTS := 12
@@ -207,15 +208,34 @@ func update_chunks(p_chunk: Vector2i) -> void:
 	chunk_queue.clear()
 	unload_queue.clear()
 	for pos in loaded_chunks:
-		if p_chunk.distance_squared_to(pos) > (RENDER_DISTANCE + 2) ** 2:
+		if maxi(absi(p_chunk.x - pos.x), absi(p_chunk.y - pos.y)) > render_distance + 1:
 			unload_queue.append(pos)
-	for x in range(-RENDER_DISTANCE, RENDER_DISTANCE + 1):
-		for z in range(-RENDER_DISTANCE, RENDER_DISTANCE + 1):
+	for x in range(-render_distance, render_distance + 1):
+		for z in range(-render_distance, render_distance + 1):
 			var pos := p_chunk + Vector2i(x, z)
 			if not loaded_chunks.has(pos):
 				chunk_queue.append(pos)
 	chunk_queue.sort_custom(func(a: Vector2i, b: Vector2i):
 		return a.distance_squared_to(p_chunk) > b.distance_squared_to(p_chunk))
+
+func apply_graphics(distance: int, shadows: bool, brightness: float) -> void:
+	var next_distance := clampi(distance, 2, 5)
+	if render_distance != next_distance:
+		render_distance = next_distance
+		if current_player_chunk != Vector2i(999999, 999999):
+			update_chunks(current_player_chunk)
+			# Explicit decreases should also remove the old margin.
+			for pos: Vector2i in loaded_chunks:
+				if maxi(absi(current_player_chunk.x - pos.x), absi(current_player_chunk.y - pos.y)) > render_distance and not unload_queue.has(pos):
+					unload_queue.append(pos)
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun:
+		sun.shadow_enabled = shadows
+		sun.directional_shadow_max_distance = minf(60.0, float(render_distance * CHUNK_SIZE))
+	var environment_node := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if environment_node and environment_node.environment:
+		environment_node.environment.adjustment_enabled = not is_equal_approx(brightness, 1.0)
+		environment_node.environment.adjustment_brightness = brightness
 
 func get_block_id(global_pos: Vector3) -> int:
 	# Если проверяем коллизию ниже нулевого уровня мира - считаем, что там твердый блок (Бедрок)

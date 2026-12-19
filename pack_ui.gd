@@ -24,6 +24,8 @@ var heading: Label
 var prompt: Label
 var hovered: Panel
 var item_name: Label
+var aim: ColorRect
+var close_hint: Label
 var name_fade: Tween
 var torch_icon: AtlasTexture = _make_torch_icon()
 var slot_normal := _inset(Color("9e927d"), Color("675b4c"), Color("f2e2bd"))
@@ -85,7 +87,7 @@ func _slot(parent: Node, group: String, index: int, width := SLOT_SIZE) -> Panel
 		slot.mouse_exited.connect(_blur.bind(slot))
 		slot.gui_input.connect(_click.bind(slot))
 	if group == "hotbar":
-		_text(slot, str(index + 1), Vector2(3,0), 10, Color("f4ebd3"))
+		slot.set_meta("key_label", _text(slot, str(index + 1), Vector2(3,0), 10, Color("f4ebd3")))
 	var icon := TextureRect.new()
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -125,7 +127,7 @@ func setup(owner_player) -> void:
 	item_name.add_theme_color_override("font_outline_color", Color("0c141c"))
 	item_name.add_theme_constant_override("outline_size", 5)
 	item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var aim := ColorRect.new()
+	aim = ColorRect.new()
 	aim.color = Color.WHITE
 	aim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	aim.size = Vector2(4,4)
@@ -142,7 +144,10 @@ func setup(owner_player) -> void:
 	panel = _panel(shade, Vector2.ZERO, PANEL_SIZE, shell)
 	_panel(panel, Vector2(6,6), Vector2(476,34), _style(Color("bba885"), Color("ebdebf"), 1, 0))
 	_text(panel, "Инвентарь", Vector2(20,8), 20, INK)
-	_text(panel, "E / Esc   Закрыть", Vector2(346,15), 12, INK)
+	close_hint = _text(panel, "E / Esc   Закрыть", Vector2(282,15), 12, INK)
+	close_hint.size.x = 183
+	close_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	close_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var frame := _panel(panel, Vector2(30,51), Vector2(148,148), _inset(Color("4b5344"), Color("61533c"), Color("f0e4c7")))
 	_panel(frame, Vector2(12,134), Vector2(124,3), _style(Color("343c31"), Color.TRANSPARENT, 0, 0))
 	var view := SubViewportContainer.new()
@@ -191,7 +196,7 @@ func _layout() -> void:
 func announce(id: int) -> void:
 	if name_fade:
 		name_fade.kill()
-	item_name.visible = id > 0 and not player.is_inventory_open
+	item_name.visible = id > 0 and not player.is_inventory_open and player.settings.values.show_hotbar
 	if item_name.visible:
 		item_name.text = ITEM_NAMES[id]
 		item_name.modulate.a = 1.0
@@ -203,11 +208,24 @@ func show_pack(open: bool, bench: bool) -> void:
 	hovered = null
 	shade.visible = open
 	item_name.hide()
-	bar.visible = not open
+	bar.visible = not open and player.settings.values.show_hotbar
+	aim.visible = not open and player.settings.values.crosshair
 	grids.craft.visible = not bench
 	grids.bench.visible = bench
 	heading.text = "Верстак" if bench else "Крафт"
 	portrait.render_target_update_mode = SubViewport.UPDATE_ALWAYS if open else SubViewport.UPDATE_DISABLED
+
+func apply_preferences() -> void:
+	bar.visible = not player.is_inventory_open and player.settings.values.show_hotbar
+	aim.visible = not player.is_inventory_open and player.settings.values.crosshair
+	if not bar.visible:
+		item_name.hide()
+	close_hint.text = player.settings.binding_text("inventory") + " / Esc   Закрыть"
+	for grid in [bar, grids.hotbar]:
+		for i in range(9):
+			var label: Label = grid.get_child(i).get_meta("key_label")
+			var key: String = player.settings.binding_text("hotbar_" + str(i + 1))
+			label.text = key.left(3)
 
 func _focus(slot: Panel) -> void:
 	hovered = slot

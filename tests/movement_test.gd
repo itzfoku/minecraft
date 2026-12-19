@@ -98,6 +98,7 @@ func run() -> void:
 	root.add_child(world)
 	current_scene = world
 	player = load("res://player.tscn").instantiate()
+	player.settings.path = ""
 	world.add_child(player)
 	player.set_physics_process(false)
 	player.set_process(false)

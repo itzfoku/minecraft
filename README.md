@@ -30,7 +30,19 @@ No additional plugins are required.
 | Right mouse button | Place the selected block / open a workbench |
 | 1–9 or mouse wheel | Select a hotbar slot |
 | E / Tab | Open or close the inventory |
-| Esc | Close the inventory or toggle mouse capture |
+| Esc | Close the inventory or open the pause menu |
+
+### Settings
+
+Press **Esc → Settings** during gameplay. The world pauses while the menu is open. The original explorer-themed interface has five sections:
+
+- **Camera:** FOV (45–110°), sprint FOV, view bobbing, crosshair and hotbar visibility.
+- **Mouse and input:** sensitivity (10–250%), inverted Y and double-tap sprint.
+- **Key bindings:** rebind movement, jump, sneak, sprint, inventory, block interaction, hotbar scrolling and slots 1–9 using keyboard or mouse. If a compatible binding is already in use, the actions swap keys. Escape is reserved for navigation; wheel input cannot be assigned to held movement actions.
+- **Graphics:** chunk radius 2–5, brightness, shadows, MSAA (off/2×/4×), FPS limit, VSync, fullscreen and FPS counter. Display and renderer support may vary.
+- **Audio:** master and effects volume. Existing placeholder footstep files still need replacement.
+
+Settings apply directly to gameplay and are saved separately from the world in `user://settings.cfg`. Each section can be reset to its defaults. The render distance changes actual chunk loading, not just the camera.
 
 ### Movement physics
 
@@ -80,7 +92,8 @@ Place a workbench and right-click it to access the 3×3 grid. Both grids support
 - [ ] **Player/inventory persistence:** world blocks and seed are saved, but inventory contents and player progress are still session-only.
 - [x] **Foliage and torches:** leaf cutout faces preserve terrain behind them, with denser green canopies and matching inventory icons. Torches use a slender 3D model in the world, hand and drops, a non-solid selection volume, and up to 12 nearby warm lights (without shadows).
 - [ ] **Sound:** valid footstep audio is still needed.
-- [ ] **Caves, biomes, day/night, survival, creatures and menus:** planned.
+- [x] **Pause and settings:** five sections, persistent preferences, validated rebindable controls and live graphics/audio/camera options.
+- [ ] **Caves, biomes, day/night, survival, creatures, title screen and world selection:** planned.
 
 ## Performance
 
@@ -103,6 +116,14 @@ The 30 automated movement checks passed in Godot 4.8, including jump height at d
 godot --headless --path . --script res://tests/movement_test.gd
 ```
 
+### Settings regression tests
+
+In Godot 4.8, all 26 settings checks and all 30 movement checks passed. The settings tests cover validation, rebinding and conflict swaps, file persistence, live preference application, pause/resume and HUD controls. A graphical smoke test also applied FOV, brightness, shadows, chunk distance and MSAA in the real world. VSync support depends on the display driver and has not been verified on macOS.
+
+```sh
+godot --headless --path . --script res://tests/settings_test.gd
+```
+
 ## Current gameplay screenshots
 
 Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8's Compatibility renderer on Linux. The inventory contains example items to demonstrate the crafting interface.
@@ -114,6 +135,18 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 ![Redesigned inventory, 3D explorer preview and crafting grid](screenshot_2.jpg)
 
 *New inventory panel, original 3D avatar, backpack slots, hotbar and a log-to-planks crafting example.*
+
+![Camera settings](screenshot_settings.jpg)
+
+*Camera and HUD preferences in the pause menu.*
+
+![Keyboard and mouse bindings](screenshot_controls.jpg)
+
+*Rebindable gameplay controls.*
+
+![Graphics options](screenshot_graphics.jpg)
+
+*Rendering options including the actual chunk radius, brightness, shadows and antialiasing.*
 
 ## How one feature works
 
@@ -137,6 +170,9 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 | `world.gd` | Seed, procedural generation, streaming, meshing and chunk storage |
 | `player.tscn` / `player.gd` | Player, camera, movement, block interaction and inventory logic |
 | `tests/movement_test.gd` | Isolated movement regression checks |
+| `game_settings.gd` | Preference validation, persistence and input mappings |
+| `settings_menu.gd` | Pause and settings interface |
+| `tests/settings_test.gd` | Settings regression checks |
 | `pack_ui.gd` | Inventory, hotbar, crafting UI and item display |
 | `explorer.gd` | Procedural 3D avatar, first-person arm and animations |
 | `item_drop.gd` | Dropped-item motion, voxel terrain collision and pickup |
@@ -150,7 +186,7 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 | Lighting and audio | Improve lighting, add wall-mounted torches and support rules, replace placeholder audio and add meaningful sound feedback. | High |
 | World generation | Implement caves, vary biomes and improve vegetation. | Medium |
 | Rendering and streaming | Cull shared chunk boundary faces, improve raycasting, and profile graphical FPS on actual hardware. | Medium |
-| Game menus | Add a title screen, pause menu, world selection and settings. | Medium |
+| Game menus | Add a title screen and world selection; expand the existing pause and settings menus. | Medium |
 | Survival and exploration | Add a day/night cycle, health, environmental challenges and original creatures. | Low |
 
 ## Save compatibility
