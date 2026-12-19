@@ -69,7 +69,7 @@ func _physics_process(delta: float) -> void:
 
 func _solid(at: Vector3) -> bool:
 	var id: int = terrain.get_block_id(at)
-	return id != -1 and id != 8
+	return id != -1 and id != 8 and id != 7
 
 func _move_on_terrain(delta: float) -> void:
 	if resting and _solid(global_position - Vector3.UP * 0.01):

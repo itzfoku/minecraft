@@ -25,11 +25,18 @@ var prompt: Label
 var hovered: Panel
 var item_name: Label
 var name_fade: Tween
+var torch_icon: AtlasTexture = _make_torch_icon()
 var slot_normal := _inset(Color("9e927d"), Color("675b4c"), Color("f2e2bd"))
 var slot_focus := _inset(Color("c2b294"), Color("4e6547"), Color("e4f0bf"))
 var slot_active := _inset(Color("b7a07a"), Color("704420"), GOLD, 3)
 var bar_normal := _inset(Color("424238e8"), Color("24271f"), Color("96917a"))
 var bar_active := _inset(Color("5b5948"), Color("9b7139"), GOLD, 3)
+
+func _make_torch_icon() -> AtlasTexture:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = ICONS[7]
+	atlas.region = Rect2(5, 4, 6, 12)
+	return atlas
 
 func _style(fill: Color, border: Color, weight: int, radius: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -239,7 +246,8 @@ func _display(slot: Panel, item: Dictionary) -> void:
 	slot.set_meta("item", item)
 	var icon: TextureRect = slot.get_meta("icon")
 	var label: Label = slot.get_meta("count")
-	icon.texture = ICONS[item.id] if item.count > 0 else null
+	icon.texture = (torch_icon if item.id == 7 else ICONS[item.id]) if item.count > 0 else null
+	icon.modulate = Color("78ab58") if item.id == 6 else Color.WHITE
 	label.text = str(item.count) if item.count > 1 else ""
 	_border(slot)
 

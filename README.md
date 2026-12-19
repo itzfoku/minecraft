@@ -64,7 +64,8 @@ Place a workbench and right-click it to access the 3×3 grid. Both grids support
 - [x] **Performance optimization:** flat-index face checks, mesh instance reuse, single-chunk rebuilds, chunk queues updated on chunk crossings, and disabled portrait rendering while the inventory is closed.
 - [ ] **Water simulation (partial):** basic swimming and water gravity work; flowing water, underwater effects and oxygen are still missing.
 - [ ] **Player/inventory persistence:** world blocks and seed are saved, but inventory contents and player progress are still session-only.
-- [ ] **Lighting and sound:** torch block material exists, but dynamic torch lighting and valid footstep audio are still needed.
+- [x] **Foliage and torches:** leaf cutout faces preserve terrain behind them, with denser green canopies and matching inventory icons. Torches use a slender 3D model in the world, hand and drops, a non-solid selection volume, and up to 12 nearby warm lights (without shadows).
+- [ ] **Sound:** valid footstep audio is still needed.
 - [ ] **Caves, biomes, day/night, survival, creatures and menus:** planned.
 
 ## Performance
@@ -78,7 +79,7 @@ Measurements from the chunk optimization update, comparing the previous and opti
 
 Each chunk creates its own boundary faces; a block edit rebuilds only that chunk, and the existing mesh node is reused. The trade-off is that hidden faces along shared chunk boundaries are not removed yet.
 
-The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS. The screenshots below show the updated visuals in Godot's Compatibility renderer.
+The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS; the earlier timings predate the foliage and torch rendering fix. Nine additional headless checks passed for the cutout geometry, torch mesh, targeting, collision and light removal. The screenshots below show the updated visuals in Godot's Compatibility renderer.
 
 ## Current gameplay screenshots
 
@@ -86,7 +87,7 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 
 ![First-person exploration with the redesigned hand and hotbar](screenshot_1.jpg)
 
-*Procedural forest, matching first-person arm, held block and updated hotbar.*
+*Procedural forest with corrected foliage, upright 3D torches, matching held torch and hotbar.*
 
 ![Redesigned inventory, 3D explorer preview and crafting grid](screenshot_2.jpg)
 
@@ -123,7 +124,7 @@ Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8
 | --- | --- | --- |
 | Player and inventory saves | Save player position, backpack, hotbar and crafting contents. | High |
 | Crafting expansion | Add tools, building materials and torch recipes with a scalable recipe system. | High |
-| Lighting and audio | Connect functional torch lighting, replace placeholder audio and add meaningful sound feedback. | High |
+| Lighting and audio | Improve lighting, add wall-mounted torches and support rules, replace placeholder audio and add meaningful sound feedback. | High |
 | World generation | Implement caves, vary biomes and improve vegetation. | Medium |
 | Rendering and streaming | Cull shared chunk boundary faces, improve raycasting, and profile graphical FPS on actual hardware. | Medium |
 | Game menus | Add a title screen, pause menu, world selection and settings. | Medium |

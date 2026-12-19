@@ -352,7 +352,7 @@ func _update_inventory_ui() -> void:
 		held_mesh.visible = held_mesh.mesh != null
 		held_mesh.scale = Vector3.ONE * 0.155
 		if selected == 7:
-			held_mesh.scale = Vector3(0.095, 0.185, 0.095)
+			held_mesh.scale = Vector3.ONE * 0.26
 		equip_offset = 0.075
 
 func add_to_inventory(id: int) -> bool:
@@ -457,7 +457,7 @@ func _unhandled_input(event: InputEvent) -> void:
 							var active_item = hotbar[active_hotbar_slot]
 							if active_item.id != 0:
 								var place_grid_pos: Vector3i = hit_res.place_pos
-								if not _overlaps_player_aabb(place_grid_pos):
+								if world and world.get_block_id(Vector3(place_grid_pos)) in [-1, 8] and (active_item.id == 7 or not _overlaps_player_aabb(place_grid_pos)):
 									if world:
 										world.set_block_id(Vector3(place_grid_pos), active_item.id)
 									swing_hand()
@@ -542,7 +542,7 @@ func get_intersecting_blocks(aabb_min: Vector3, aabb_max: Vector3) -> Array:
 			for bz in range(min_bz, max_bz + 1):
 				var block_pos = Vector3i(bx, by, bz)
 				var id: int = world.get_block_id(Vector3(block_pos))
-				if id != -1 and id != 8:
+				if id != -1 and id != 8 and id != 7:
 					result.append(block_pos)
 	return result
 
@@ -805,7 +805,9 @@ func _process(delta: float) -> void:
 	if selection_box and selection_box.is_inside_tree():
 		var hit_res = raycast_voxel(5.0)
 		if hit_res.hit:
-			selection_box.global_position = Vector3(hit_res.block_pos) + Vector3(0.5, 0.5, 0.5)
+			var torch: bool = hit_res.id == 7
+			selection_box.scale = Vector3(0.16, 0.625, 0.16) if torch else Vector3.ONE
+			selection_box.global_position = Vector3(hit_res.block_pos) + Vector3(0.5, 0.3125 if torch else 0.5, 0.5)
 			selection_box.show()
 		else:
 			selection_box.hide()
@@ -820,21 +822,24 @@ func raycast_voxel(max_dist: float = 5.0) -> Dictionary:
 	var step_size: float = 0.05
 	var steps: int = int(max_dist / step_size)
 	var prev_pos := Vector3i(int(floor(origin.x)), int(floor(origin.y)), int(floor(origin.z)))
+	var entry_pos := prev_pos
+	var block_id: int = world.get_block_id(Vector3(prev_pos))
 
 	for i in range(1, steps + 1):
 		var p: Vector3 = origin + dir * (i * step_size)
 		var block_pos := Vector3i(int(floor(p.x)), int(floor(p.y)), int(floor(p.z)))
 		if block_pos != prev_pos:
-			var block_id: int = world.get_block_id(Vector3(block_pos))
-			if block_id != -1 and block_id != 8:
-				return {
-					"hit": true,
-					"block_pos": block_pos,
-					"place_pos": prev_pos,
-					"normal": Vector3(prev_pos - block_pos),
-					"id": block_id
-				}
+			entry_pos = prev_pos
 			prev_pos = block_pos
+			block_id = world.get_block_id(Vector3(block_pos))
+			if block_id != -1 and block_id != 8 and block_id != 7:
+				return {"hit": true, "block_pos": block_pos, "place_pos": entry_pos,
+					"normal": Vector3(entry_pos - block_pos), "id": block_id}
+		if block_id == 7:
+			var local := p - Vector3(block_pos)
+			if AABB(Vector3(0.42, 0, 0.42), Vector3(0.16, 0.625, 0.16)).has_point(local):
+				return {"hit": true, "block_pos": block_pos, "place_pos": entry_pos,
+					"normal": Vector3(entry_pos - block_pos), "id": block_id}
 
 	return {"hit": false}
 

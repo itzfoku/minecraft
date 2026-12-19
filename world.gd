@@ -3,6 +3,9 @@ extends Node3D
 const CHUNK_SIZE: int = 16
 const CHUNK_HEIGHT: int = 64
 const RENDER_DISTANCE: int = 3
+const TORCH_WIDTH := 0.16
+const TORCH_HEIGHT := 0.625
+const MAX_TORCH_LIGHTS := 12
 const WORLD_SEED_PATH: String = "user://saves/world_seed.dat"
 
 @onready var player: CharacterBody3D = $Player
@@ -20,6 +23,9 @@ var is_generating: bool = false
 var mesh_library: MeshLibrary = MeshLibrary.new()
 
 var materials: Dictionary = {}
+var chunk_torches: Dictionary = {}
+var torch_lights: Array[OmniLight3D] = []
+var torch_light_timer := 0.0
 
 func _ready() -> void:
 	get_viewport().use_occlusion_culling = true
@@ -91,15 +97,24 @@ func _init_materials_and_mesh_lib() -> void:
 	materials["dirt"] = _create_material("res://dirt.png", false)
 	materials["stone"] = _create_material("res://stone.png", false)
 	materials["oak_planks"] = _create_material("res://oak_planks.png", false)
-	materials["glass"] = _create_material("res://glass.png", true)
+	materials["glass"] = _create_material("res://glass.png", true, Color.WHITE, true)
 	materials["oak_log"] = _create_material("res://oak_log.png", false)
-	materials["oak_leaves"] = _create_material("res://oak_leaves.png", true, Color("4da839"), true)
+	materials["oak_leaves"] = _create_material("res://oak_leaves.png", true, Color("78ab58"), true)
 	materials["water"] = _create_water_material()
 
 	materials["workbench"] = _create_material("res://icon_workbench.png", false)
-	materials["torch"] = _create_material("res://torch.png", false, Color.WHITE, true)
+	materials["torch_wood"] = _create_material("res://oak_log.png", false, Color("e8c99a"))
+	materials["torch_flame"] = _flame_material(Color("ff8c24"))
+	materials["torch_core"] = _flame_material(Color("ffe071"))
 	for id in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]:
 		mesh_library.create_item(id)
+		if id == 7:
+			var surfaces := {}
+			var counts := {}
+			_add_torch(surfaces, counts, Vector3(-0.5, -TORCH_HEIGHT * 0.5, -0.5))
+			mesh_library.set_item_mesh(id, _commit_surfaces(surfaces))
+			# Torches are traversable, unlike full blocks.
+			continue
 		var box_mesh := BoxMesh.new()
 		box_mesh.size = Vector3(1, 1, 1)
 		var mat: Material = materials["dirt"]
@@ -111,7 +126,6 @@ func _init_materials_and_mesh_lib() -> void:
 			4: mat = materials["glass"]
 			5: mat = materials["oak_log"]
 			6: mat = materials["oak_leaves"]
-			7: mat = materials["torch"]
 			9: mat = materials["workbench"]
 			8: mat = materials["water"]
 		box_mesh.material = mat
@@ -158,7 +172,7 @@ func _setup_environment_and_sun() -> void:
 	world_env.environment = env
 	add_child(world_env)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if player == null:
 		return
 
@@ -182,6 +196,11 @@ func _process(_delta: float) -> void:
 
 	if chunk_queue.is_empty() and not is_generating and player.is_loading and loaded_chunks.size() > 0:
 		player.finish_loading()
+
+	torch_light_timer -= delta
+	if torch_light_timer <= 0.0:
+		torch_light_timer = 0.35
+		_refresh_torch_lights()
 
 func update_chunks(p_chunk: Vector2i) -> void:
 	# Rebuild queues only on crossing a chunk boundary, dropping stale requests.
@@ -262,6 +281,10 @@ const FACE_OFFSETS = [
 	[Vector3(1,1,0), Vector3(0,1,0), Vector3(0,0,0), Vector3(1,0,0)]
 ]
 const Z_STRIDE = CHUNK_SIZE * CHUNK_HEIGHT
+# IDs are shifted by one to represent air (-1) as bit zero.
+# Keep faces behind cutouts; retain leaf interior faces and suppress shared
+# glass/water faces. Full solid neighbors still hide faces.
+const CUTOUT_NEIGHBORS := (1 << 0) | (1 << 5) | (1 << 7) | (1 << 8) | (1 << 9)
 
 func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 	if not loaded_chunks.has(chunk_pos):
@@ -269,6 +292,7 @@ func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 	var cells: Array = loaded_chunks[chunk_pos]
 	var surfaces := {}
 	var counts := {}
+	var torches: Array[Vector3] = []
 	for z in range(CHUNK_SIZE):
 		for y in range(CHUNK_HEIGHT):
 			var row := y * CHUNK_SIZE + z * Z_STRIDE
@@ -277,14 +301,22 @@ func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 				var id: int = cells[i]
 				if id == -1:
 					continue
+				if id == 7:
+					var torch_origin := Vector3(x, y, z)
+					_add_torch(surfaces, counts, torch_origin)
+					torches.append(torch_origin + Vector3(chunk_pos.x * CHUNK_SIZE + 0.5, TORCH_HEIGHT, chunk_pos.y * CHUNK_SIZE + 0.5))
+					continue
 				# Flat-index tests avoid vector arithmetic and allocations in solid terrain.
 				var faces := 0
-				if x == CHUNK_SIZE - 1 or cells[i + 1] == -1: faces |= 1
-				if x == 0 or cells[i - 1] == -1: faces |= 2
-				if y == CHUNK_HEIGHT - 1 or cells[i + CHUNK_SIZE] == -1: faces |= 4
-				if y == 0 or cells[i - CHUNK_SIZE] == -1: faces |= 8
-				if z == CHUNK_SIZE - 1 or cells[i + Z_STRIDE] == -1: faces |= 16
-				if z == 0 or cells[i - Z_STRIDE] == -1: faces |= 32
+				var mask := CUTOUT_NEIGHBORS
+				if id == 4: mask ^= 1 << 5
+				if id == 8: mask ^= 1 << 9
+				if x == CHUNK_SIZE - 1 or (mask & (1 << (cells[i + 1] + 1))) != 0: faces |= 1
+				if x == 0 or (mask & (1 << (cells[i - 1] + 1))) != 0: faces |= 2
+				if y == CHUNK_HEIGHT - 1 or (mask & (1 << (cells[i + CHUNK_SIZE] + 1))) != 0: faces |= 4
+				if y == 0 or (mask & (1 << (cells[i - CHUNK_SIZE] + 1))) != 0: faces |= 8
+				if z == CHUNK_SIZE - 1 or (mask & (1 << (cells[i + Z_STRIDE] + 1))) != 0: faces |= 16
+				if z == 0 or (mask & (1 << (cells[i - Z_STRIDE] + 1))) != 0: faces |= 32
 				if faces == 0:
 					continue
 				var origin := Vector3(x, y, z)
@@ -293,17 +325,19 @@ func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 						var side := 0 if face == 2 else (1 if face == 3 else 2)
 						_add_quad(surfaces, counts, _get_face_material(id, side), origin, face)
 
+	if torches.is_empty():
+		if chunk_torches.erase(chunk_pos):
+			torch_light_timer = 0.0
+	else:
+		chunk_torches[chunk_pos] = torches
+		torch_light_timer = 0.0
 	var instance := chunk_meshes.get(chunk_pos) as MeshInstance3D
 	if surfaces.is_empty():
 		if instance:
 			instance.queue_free()
 			chunk_meshes.erase(chunk_pos)
 		return
-	var mesh := ArrayMesh.new()
-	for mat in surfaces:
-		var surface: SurfaceTool = surfaces[mat]
-		surface.set_material(mat)
-		surface.commit(mesh)
+	var mesh := _commit_surfaces(surfaces)
 	if not instance:
 		instance = MeshInstance3D.new()
 		instance.position = Vector3(chunk_pos.x * CHUNK_SIZE, 0, chunk_pos.y * CHUNK_SIZE)
@@ -311,7 +345,55 @@ func build_chunk_mesh(chunk_pos: Vector2i) -> void:
 		chunk_meshes[chunk_pos] = instance
 	instance.mesh = mesh
 
-func _add_quad(st_dict: Dictionary, vert_count_dict: Dictionary, mat: Material, origin: Vector3, face: int) -> void:
+func _commit_surfaces(surfaces: Dictionary) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	for mat in surfaces:
+		var surface: SurfaceTool = surfaces[mat]
+		surface.set_material(mat)
+		surface.commit(mesh)
+	return mesh
+
+func _add_torch(surfaces: Dictionary, counts: Dictionary, origin: Vector3) -> void:
+	_add_box(surfaces, counts, materials["torch_wood"], origin + Vector3(0.45, 0, 0.45), Vector3(0.10, 0.48, 0.10))
+	_add_box(surfaces, counts, materials["torch_flame"], origin + Vector3(0.42, 0.48, 0.42), Vector3(TORCH_WIDTH, 0.09, TORCH_WIDTH))
+	_add_box(surfaces, counts, materials["torch_core"], origin + Vector3(0.45, 0.57, 0.45), Vector3(0.10, TORCH_HEIGHT - 0.57, 0.10))
+
+func _add_box(surfaces: Dictionary, counts: Dictionary, mat: Material, origin: Vector3, size: Vector3) -> void:
+	for face in range(6):
+		_add_quad(surfaces, counts, mat, origin, face, size)
+
+func _flame_material(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	# Unshaded flame keeps its warm pixel colors in bright sunlight as well
+	# as darkness. The nearby OmniLight3D provides actual illumination.
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return mat
+
+func _refresh_torch_lights() -> void:
+	var nearest: Array[Vector3] = []
+	var p := player.global_position
+	for torches in chunk_torches.values():
+		for pos: Vector3 in torches:
+			if pos.distance_squared_to(p) < 22.0 * 22.0:
+				nearest.append(pos)
+	nearest.sort_custom(func(a: Vector3, b: Vector3): return a.distance_squared_to(p) < b.distance_squared_to(p))
+	var count := mini(MAX_TORCH_LIGHTS, nearest.size())
+	while torch_lights.size() < count:
+		var light := OmniLight3D.new()
+		light.light_color = Color("ffc477")
+		light.light_energy = 0.85
+		light.omni_range = 7.0
+		light.omni_attenuation = 1.3
+		light.shadow_enabled = false
+		add_child(light)
+		torch_lights.append(light)
+	for i in range(torch_lights.size()):
+		torch_lights[i].visible = i < count
+		if i < count:
+			torch_lights[i].global_position = nearest[i] + Vector3.UP * 0.07
+
+func _add_quad(st_dict: Dictionary, vert_count_dict: Dictionary, mat: Material, origin: Vector3, face: int, size := Vector3.ONE) -> void:
 	if not st_dict.has(mat):
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -323,10 +405,10 @@ func _add_quad(st_dict: Dictionary, vert_count_dict: Dictionary, mat: Material, 
 
 	var verts: Array = FACE_OFFSETS[face]
 	st.set_normal(FACE_NORMALS[face])
-	st.set_uv(Vector2(0, 0)); st.add_vertex(origin + verts[0])
-	st.set_uv(Vector2(1, 0)); st.add_vertex(origin + verts[1])
-	st.set_uv(Vector2(1, 1)); st.add_vertex(origin + verts[2])
-	st.set_uv(Vector2(0, 1)); st.add_vertex(origin + verts[3])
+	st.set_uv(Vector2(0, 0)); st.add_vertex(origin + verts[0] * size)
+	st.set_uv(Vector2(1, 0)); st.add_vertex(origin + verts[1] * size)
+	st.set_uv(Vector2(1, 1)); st.add_vertex(origin + verts[2] * size)
+	st.set_uv(Vector2(0, 1)); st.add_vertex(origin + verts[3] * size)
 
 	st.add_index(vc + 0); st.add_index(vc + 1); st.add_index(vc + 2)
 	st.add_index(vc + 0); st.add_index(vc + 2); st.add_index(vc + 3)
@@ -353,8 +435,6 @@ func _get_face_material(block_id: int, face_idx: int) -> Material:
 			return materials["oak_log"]
 		6:
 			return materials["oak_leaves"]
-		7:
-			return materials["torch"]
 		9:
 			return materials["workbench"]
 		8:
@@ -450,6 +530,8 @@ func unload_chunk(chunk_pos: Vector2i) -> void:
 		chunk_meshes.erase(chunk_pos)
 
 	loaded_chunks.erase(chunk_pos)
+	chunk_torches.erase(chunk_pos)
+	torch_light_timer = 0.0
 
 func _get_chunk_path(chunk_pos: Vector2) -> String:
 	return "user://saves/chunk_%d_%d.dat" % [chunk_pos.x, chunk_pos.y]
