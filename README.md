@@ -78,19 +78,19 @@ Measurements from the chunk optimization update, comparing the previous and opti
 
 Each chunk creates its own boundary faces; a block edit rebuilds only that chunk, and the existing mesh node is reused. The trade-off is that hidden faces along shared chunk boundaries are not removed yet.
 
-The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS or verify the final visual appearance.
+The optimized prototype passed 28 automated checks covering inventory, crafting, movement of dropped items and chunk persistence. The subsequent visual redesign also passed headless UI layout, inventory, crafting and avatar/hand positioning checks at multiple window sizes. These tests do not measure actual rendered FPS. The screenshots below show the updated visuals in Godot's Compatibility renderer.
 
-## Prototype screenshots
+## Current gameplay screenshots
 
-These images show the **original first-semester prototype**, before the redesigned inventory and avatar. They are kept for historical comparison; new graphical screenshots have not been captured yet.
+Actual in-game captures at 1280×720 from the updated prototype, using Godot 4.8's Compatibility renderer on Linux. The inventory contains example items to demonstrate the crafting interface.
 
-![First-person exploration in the earlier prototype](screenshot_1.jpg)
+![First-person exploration with the redesigned hand and hotbar](screenshot_1.jpg)
 
-*Earlier terrain, first-person view and hotbar.*
+*Procedural forest, matching first-person arm, held block and updated hotbar.*
 
-![Earlier inventory and crafting screen](screenshot_2.jpg)
+![Redesigned inventory, 3D explorer preview and crafting grid](screenshot_2.jpg)
 
-*Original inventory layout and placeholder character model.*
+*New inventory panel, original 3D avatar, backpack slots, hotbar and a log-to-planks crafting example.*
 
 ## How one feature works
 
