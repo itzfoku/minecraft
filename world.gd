@@ -254,7 +254,7 @@ func _process(delta: float) -> void:
 		generate_chunk(chunk_queue.pop_back())
 
 	if chunk_queue.is_empty() and not is_generating and player.is_loading and loaded_chunks.size() > 0:
-		if not legacy_world:
+		if not legacy_world or player.respawning:
 			_place_initial_player()
 		player.finish_loading()
 
@@ -266,6 +266,11 @@ func _process(delta: float) -> void:
 		torch_light_timer = 0.35
 		_refresh_torch_lights()
 
+func request_respawn() -> void:
+	# Resume only once the spawn-area chunks have been generated/loaded.
+	player.global_position = Vector3(spawn_origin.x + 0.5,chunk_height+2.0,spawn_origin.y+0.5)
+	current_player_chunk = Vector2i(999999,999999)
+
 func _place_initial_player() -> void:
 	# Read actual terrain, including persisted edits, before allowing movement.
 	# Avoid forest canopies and place the player on dry ground with clear headroom.
@@ -276,6 +281,8 @@ func _place_initial_player() -> void:
 					continue
 				var x := spawn_origin.x + dx
 				var z := spawn_origin.y + dz
+				if not loaded_chunks.has(Vector2i(floori(x/16.0),floori(z/16.0))):
+					continue
 				for y in range(chunk_height - 3, 0, -1):
 					var id := get_block_id(Vector3(x, y, z))
 					if id == -1:
@@ -287,6 +294,7 @@ func _place_initial_player() -> void:
 					break
 	# If old edits block every nearby dry cell, fall from above the terrain.
 	player.global_position.y = float(chunk_height + 2)
+	player.spawn_protected = true
 	player.velocity = Vector3.ZERO
 
 func update_chunks(p_chunk: Vector2i) -> void:

@@ -28,13 +28,14 @@ No additional plugins are required.
 | Shift | Sneak / descend in water |
 | Hold left mouse button | Mine a block; release to cancel |
 | Right mouse button | Place the selected block / open a workbench or furnace |
+| Hold right mouse button with food selected | Eat one fruit (release to cancel) |
 | 1–9 or mouse wheel | Select a hotbar slot |
 | E / Tab | Open or close the inventory |
 | Esc | Close the inventory or open the pause menu |
 
 ### Terrain generation v2
 
-The default world uses a separate seed and save directory, `user://saves_v2/`. The 96-block height leaves room for mountains and underground exploration. Nine biome types are selected from independently seeded climate, continental and relief fields: plains, forest, desert, taiga, snowfield, mountains, ocean, river and beach. River banks are blended into the surrounding terrain. Tree roots are determined in world coordinates, including roots outside the current chunk, so vegetation remains consistent across chunk boundaries. Three mineral deposits (coal, iron and copper ore) appear underground alongside 3D noise caves. Pine logs can also be crafted into planks. Coal ore drops coal; iron and copper ore can be processed in a furnace. Sand gravity, flowing water, health and full survival progression are not yet implemented.
+The default world uses a separate seed and save directory, `user://saves_v2/`. The 96-block height leaves room for mountains and underground exploration. Nine biome types are selected from independently seeded climate, continental and relief fields: plains, forest, desert, taiga, snowfield, mountains, ocean, river and beach. River banks are blended into the surrounding terrain. Tree roots are determined in world coordinates, including roots outside the current chunk, so vegetation remains consistent across chunk boundaries. Three mineral deposits (coal, iron and copper ore) appear underground alongside 3D noise caves. Pine logs can also be crafted into planks. Coal ore drops coal; iron and copper ore can be processed in a furnace. Sand gravity, flowing water, underwater oxygen and hostile creatures are not yet implemented.
 
 Fog follows the chunk radius, and sunlight, ambient lighting and the connected water surfaces have been adjusted for the new terrain. Solid chunk boundaries still retain their own faces for simple streaming; shared water sides are suppressed and a neighboring water mesh may be rebuilt after an edge edit.
 
@@ -98,11 +99,21 @@ Hold the break-block action to mine. The target develops six procedurally genera
 | Copper | 230 | 5.5× | Iron and copper ore |
 | Iron | 320 | 7.3× | Iron and copper ore |
 
-This is the project's own balance. Pickaxes harvest stone, sandstone, masonry, furnaces and ore. Axes speed up wood, shovels speed soil/sand/snow/gravel, hoes clear foliage, and swords can cut foliage. An unsuitable tool can destroy a mineral block slowly but yields no resource; the progress meter warns about this. Bedrock, water and air cannot be mined. Tools consume one durability on correct use, two on other block types (except torches), and break at zero. Durability bars appear in inventory and hotbar; exact condition appears in the inventory hover text. Moving a tool between slots preserves its individual condition. The prototype's starting supplies remain unchanged. Combat, repairs, farming and player/inventory saves are not yet implemented.
+This is the project's own balance. Pickaxes harvest stone, sandstone, masonry, furnaces and ore. Axes speed up wood, shovels speed soil/sand/snow/gravel, hoes clear foliage, and swords can cut foliage. An unsuitable tool can destroy a mineral block slowly but yields no resource; the progress meter warns about this. Bedrock, water and air cannot be mined. Tools consume one durability on correct use, two on other block types (except torches), and break at zero. Durability bars appear in inventory and hotbar; exact condition appears in the inventory hover text. Moving a tool between slots preserves its individual condition. The prototype's starting building supplies remain unchanged; six forest fruits are included in the last backpack slot. Combat, repairs, farming and player/inventory saves are not yet implemented.
+
+### Survival: health, hunger and food
+
+The gameplay HUD shows health and hunger (both start at 20). Walking, sprinting, jumping and elapsed simulation time reduce hunger; sprinting and fast swimming require more than 4 hunger. With at least 15 hunger, lost health regenerates by one point every three seconds and consumes hunger. Empty hunger causes one health damage every four seconds. The world continues while the inventory is open but pauses in Settings.
+
+Falls of up to three blocks are safe. Longer falls deal two health points per additional block (rounded upward); entering water clears fall distance. The calculation uses the actual resolved position and detects water during vertical collision subdivisions, rather than using frame rate or impact velocity. A brief protective fall is allowed when spawning above terrain.
+
+Select a **forest fruit** and hold the place/interact action (right mouse button by default) for 0.85 seconds to eat. Release or change slots to cancel. Each completed eating action consumes one item; press again for another. A forest fruit restores 2.5 hunger; roasting it in the furnace produces a roasted fruit that restores 5. Every third harvested foliage block drops a fruit instead of foliage, so placing and re-breaking foliage cannot produce unlimited food without consuming blocks. Food has its own original icons and held/drop meshes and cannot be placed in the world.
+
+At zero health, movement, mining, inventory pickup and world interaction stop and a death screen appears. Respawning reloads the original spawn region and finds a safe available location. Health and hunger reset; the backpack, hotbar, crafting grids, cursor stack and tool condition are kept (a deliberate prototype rule). Player and inventory persistence across application restarts is still planned.
 
 ### Furnace
 
-Place the crafted furnace and right-click it. Add sand, a log or ore to the upper slot and wood, sticks, coal or charcoal to the lower slot. Each batch takes four seconds of fuel. The output slot accepts glass, charcoal, coal, and iron or copper ingots. Furnace contents and remaining burn time persist in `furnaces.dat` on inventory close or normal game exit; processing pauses while the chunk is unloaded. Empty the furnace before breaking it. Player inventory remains session-only.
+Place the crafted furnace and right-click it. Add sand, a log or ore to the upper slot and wood, sticks, coal or charcoal to the lower slot. Each batch takes four seconds of fuel. The output slot accepts glass, charcoal, coal, iron or copper ingots, and roasted fruit. Furnace contents and remaining burn time persist in `furnaces.dat` on inventory close or normal game exit; processing pauses while the chunk is unloaded. Empty the furnace before breaking it. Player inventory remains session-only.
 
 ## Current progress
 
@@ -121,7 +132,8 @@ Place the crafted furnace and right-click it. Add sand, a log or ore to the uppe
 - [x] **Foliage and torches:** leaf cutout faces preserve terrain behind them, with denser green canopies and matching inventory icons. Torches use a slender 3D model in the world, hand and drops, a non-solid selection volume, and up to 12 nearby warm lights (without shadows).
 - [ ] **Sound:** valid footstep audio is still needed.
 - [x] **Pause and settings:** five sections, persistent preferences, validated rebindable controls and live graphics/audio/camera options.
-- [ ] **Day/night, survival, creatures, title screen and graphical world selection:** planned.
+- [x] **Survival foundations:** health and hunger, stamina limits, regeneration, starvation, height-based fall damage, food and furnace roasting, death screen and safe respawn with inventory retention.
+- [ ] **Day/night, creatures, title screen and graphical world selection:** planned.
 
 ## Performance
 
@@ -174,6 +186,14 @@ All 33 mining checks passed, covering timing, cancellation, tool tiers, harvest 
 
 ```sh
 godot --headless --path . --script res://tests/mining_test.gd
+```
+
+### Survival regression tests
+
+All 33 survival checks passed, including gameplay rates, real falls and water landings, hunger-based sprint restrictions, eating cancellation/consumption, roasting, non-placeable food, finite leaf drops and death/respawn inventory retention. All 159 earlier checks also passed (192 total). The movement scenarios now reset health and hunger independently. These tests run headlessly; the rendered HUD and death screen still require graphical verification.
+
+```sh
+godot --headless --path . --script res://tests/survival_test.gd
 ```
 
 ## Terrain v2 screenshots
@@ -240,7 +260,9 @@ Actual earlier in-game captures at 1280×720 from the inventory, torch and setti
 | `tests/settings_test.gd` | Settings regression checks |
 | `pack_ui.gd` | Inventory, hotbar, crafting, recipe guide, furnace UI and item display |
 | `crafting.gd` | Recipe matching, smelting recipes and fuel durations |
-| `craft_items.gd` | Item IDs, stack limits, durability, original icons and meshes |
+| `craft_items.gd` | Item IDs, stack limits, durability, food values, original icons and meshes |
+| `survival.gd` | Health, hunger, regeneration, starvation and fall damage rules |
+| `tests/survival_test.gd` | Survival and food integration regression tests |
 | `mining.gd` | Block hardness, harvest tiers, speed, drops and wear rules |
 | `mining_cracks.gd` | Cached procedural fracture textures and overlay shader |
 | `tests/mining_test.gd` | Mining, wear, drop and inventory transfer regression checks |
@@ -259,7 +281,7 @@ Actual earlier in-game captures at 1280×720 from the inventory, torch and setti
 | World generation | Expand cave entrances, biome vegetation and underground variety. | Medium |
 | Rendering and streaming | Cull shared chunk boundary faces, improve raycasting, and profile graphical FPS on actual hardware. | Medium |
 | Game menus | Add a title screen and world selection; expand the existing pause and settings menus. | Medium |
-| Survival and exploration | Add a day/night cycle, health, environmental challenges and original creatures. | Low |
+| Survival and exploration | Add a day/night cycle, environmental challenges, oxygen and original creatures. | Medium |
 
 ## Save compatibility
 

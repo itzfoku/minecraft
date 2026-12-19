@@ -164,6 +164,7 @@ func show_pause() -> void:
 	subtitle.text = "Игра приостановлена"
 	overlay.show()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	player._cancel_eating()
 	player._cancel_mining()
 	player.mouse_released = true
 	player.is_sprint_active = false

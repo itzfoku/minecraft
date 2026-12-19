@@ -39,6 +39,20 @@ var item_name: Label
 var aim: ColorRect
 var mining_meter: ProgressBar
 var mining_warning: Label
+var vitals_panel: Panel
+var health_bar: ProgressBar
+var hunger_bar: ProgressBar
+var health_text: Label
+var hunger_text: Label
+var eating_meter: ProgressBar
+var eating_text: Label
+var damage_overlay: ColorRect
+var damage_tween: Tween
+var death_overlay: ColorRect
+var death_panel: Panel
+var death_title: Label
+var death_reason: Label
+var respawn_button: Button
 var close_hint: Label
 var name_fade: Tween
 var torch_icon: AtlasTexture = _make_torch_icon()
@@ -162,6 +176,7 @@ func _grid(parent: Node, group: String, at: Vector2, cols: int, rows: int) -> Gr
 
 func setup(owner_player) -> void:
 	player = owner_player
+	_build_vitals()
 	bar = _grid(self, "hotbar", Vector2.ZERO, 9, 1)
 	# Gameplay bar only displays items. The in-panel copy handles clicks.
 	for slot in bar.get_children():
@@ -246,6 +261,7 @@ func setup(owner_player) -> void:
 	_text(panel, "ЛКМ  Взять   •   ПКМ  Разделить   •   Shift + ЛКМ  Перенести", Vector2(30,428), 11, MUTED)
 	cursor = _slot(self, "cursor", 0)
 	cursor.add_theme_stylebox_override("panel", _style(Color("00000000"), Color.TRANSPARENT, 0, 0))
+	_build_death()
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	show_pack(false, false)
@@ -258,7 +274,15 @@ func _layout() -> void:
 	bar.scale = Vector2.ONE * clampf((extent.x - 16) / float(BAR_WIDTH), 0.01, 1.0)
 	bar.position = Vector2((extent.x - BAR_WIDTH * bar.scale.x) / 2, extent.y - SLOT_SIZE * bar.scale.y - 18).round()
 
-	item_name.position = Vector2(0, bar.position.y - 34)
+	vitals_panel.scale = bar.scale
+	vitals_panel.position = Vector2(bar.position.x,bar.position.y - 56 * bar.scale.y).round()
+	item_name.position = Vector2(0, vitals_panel.position.y - 32)
+	eating_meter.position = Vector2((extent.x-120.0)*0.5,extent.y*0.5+15.0).round()
+	eating_text.position = Vector2(0,extent.y*0.5+27.0)
+	eating_text.size.x = extent.x
+	var death_scale := minf(1.0,minf((extent.x-16)/380.0,(extent.y-16)/206.0))
+	death_panel.scale = Vector2.ONE*maxf(0.05,death_scale)
+	death_panel.position = ((extent-death_panel.size*death_panel.scale)*0.5).round()
 	item_name.size.x = extent.x
 	mining_meter.position = Vector2((extent.x - 92.0)*0.5,extent.y*0.5+15.0).round()
 	mining_warning.position = Vector2(0,extent.y*0.5+27.0)
@@ -286,6 +310,8 @@ func announce(id: int) -> void:
 	item_name.visible = id > 0 and not player.is_inventory_open and player.settings.values.show_hotbar
 	if item_name.visible:
 		item_name.text = _item_name(id)
+		if Items.food_value(id) > 0.0:
+			item_name.text += "  ·  Удерживай " + player.settings.binding_text("place_block")
 		if Items.is_tool_item(id):
 			item_name.text += "  %d / %d" % [Items.durability(player.hotbar[player.active_hotbar_slot]),Items.max_durability(id)]
 		item_name.modulate.a = 1.0
@@ -298,8 +324,9 @@ func show_pack(open: bool, bench: bool, furnace := false) -> void:
 	show_mining(0.0,false)
 	shade.visible = open
 	item_name.hide()
-	bar.visible = not open and player.settings.values.show_hotbar
-	aim.visible = not open and player.settings.values.crosshair
+	bar.visible = not open and player.settings.values.show_hotbar and not player.vitals.dead and not player.respawning
+	vitals_panel.visible = bar.visible
+	aim.visible = not open and player.settings.values.crosshair and not player.vitals.dead and not player.respawning
 	grids.craft.visible = not bench and not furnace
 	grids.bench.visible = bench and not furnace
 	grids.furnace_input.visible = furnace
@@ -313,8 +340,9 @@ func show_pack(open: bool, bench: bool, furnace := false) -> void:
 	portrait.render_target_update_mode = SubViewport.UPDATE_ALWAYS if open else SubViewport.UPDATE_DISABLED
 
 func apply_preferences() -> void:
-	bar.visible = not player.is_inventory_open and player.settings.values.show_hotbar
-	aim.visible = not player.is_inventory_open and player.settings.values.crosshair
+	bar.visible = not player.is_inventory_open and player.settings.values.show_hotbar and not player.vitals.dead and not player.respawning
+	vitals_panel.visible = bar.visible
+	aim.visible = not player.is_inventory_open and player.settings.values.crosshair and not player.vitals.dead and not player.respawning
 	if not bar.visible:
 		item_name.hide()
 	close_hint.text = player.settings.binding_text("inventory") + " / Esc   Закрыть"
@@ -349,7 +377,9 @@ func _hint() -> void:
 	if hovered:
 		var item: Dictionary = hovered.get_meta("item", {})
 		if item.get("count", 0) > 0:
-			if Items.is_tool_item(item.id):
+			if Items.food_value(item.id) > 0.0:
+				prompt.text = "%s × %d  (+%g сытости)" % [_item_name(item.id),item.count,Items.food_value(item.id)]
+			elif Items.is_tool_item(item.id):
 				prompt.text = "%s  %d/%d" % [_item_name(item.id),Items.durability(item),Items.max_durability(item.id)]
 			else:
 				prompt.text = "%s  × %d" % [_item_name(item.id), item.count]
@@ -469,3 +499,99 @@ func _fill_from_guide() -> void:
 		recipe_overlay.hide()
 	else:
 		recipe_status.text = "Освободи сетку / не хватает материалов"
+
+func _meter(parent: Node, pos: Vector2, extent: Vector2, maximum: float, tint: Color) -> ProgressBar:
+	var meter := ProgressBar.new()
+	meter.position = pos
+	meter.size = extent
+	meter.max_value = maximum
+	meter.show_percentage = false
+	meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	meter.add_theme_stylebox_override("background",_style(Color("24291fe8"),Color("9b9279"),1,0))
+	meter.add_theme_stylebox_override("fill",_style(tint,Color.TRANSPARENT,0,0))
+	parent.add_child(meter)
+	return meter
+
+func _build_vitals() -> void:
+	damage_overlay = ColorRect.new()
+	damage_overlay.color = Color("cf312e00")
+	damage_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(damage_overlay)
+	damage_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vitals_panel = _panel(self,Vector2.ZERO,Vector2(BAR_WIDTH,47),_style(Color("20271fdf"),Color("8f8469"),1,3))
+	_text(vitals_panel,"Здоровье",Vector2(9,3),12,Color("f8dbd0"))
+	_text(vitals_panel,"Сытость",Vector2(228,3),12,Color("f3dfad"))
+	health_text = _text(vitals_panel,"20/20",Vector2(143,3),12,Color.WHITE)
+	hunger_text = _text(vitals_panel,"20/20",Vector2(367,3),12,Color.WHITE)
+	health_text.size.x = 56
+	hunger_text.size.x = 56
+	health_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hunger_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	health_bar = _meter(vitals_panel,Vector2(9,24),Vector2(193,13),20.0,Color("c85850"))
+	hunger_bar = _meter(vitals_panel,Vector2(228,24),Vector2(193,13),20.0,Color("d0aa54"))
+	eating_meter = _meter(self,Vector2.ZERO,Vector2(120,7),1.0,Color("8db65d"))
+	eating_text = _text(self,"Еда",Vector2.ZERO,13,Color("f0e2ba"))
+	eating_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	eating_text.add_theme_color_override("font_outline_color",Color("171d14"))
+	eating_text.add_theme_constant_override("outline_size",4)
+	show_eating(0.0)
+	refresh_vitals()
+
+func refresh_vitals() -> void:
+	health_bar.value = player.vitals.health
+	hunger_bar.value = player.vitals.hunger
+	health_text.text = "%d/20" % ceili(player.vitals.health)
+	hunger_text.text = "%d/20" % ceili(player.vitals.hunger)
+
+func flash_damage() -> void:
+	if damage_tween:
+		damage_tween.kill()
+	damage_overlay.color.a = 0.23
+	damage_tween = create_tween()
+	damage_tween.tween_property(damage_overlay,"color:a",0.0,0.38)
+
+func show_eating(progress: float) -> void:
+	eating_meter.visible = progress > 0.0
+	eating_meter.value = progress
+	eating_text.visible = eating_meter.visible
+
+func _build_death() -> void:
+	death_overlay = ColorRect.new()
+	death_overlay.color = Color("161a15e8")
+	death_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(death_overlay)
+	death_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	death_panel = _panel(death_overlay,Vector2.ZERO,Vector2(380,206),_style(Color("d9cbb0"),Color("79613b"),2,4))
+	death_title = _text(death_panel,"Ты погиб",Vector2(20,16),26,INK)
+	death_reason = _text(death_panel,"",Vector2(20,65),15,INK)
+	_text(death_panel,"Предметы останутся с тобой.",Vector2(20,103),14,MUTED)
+	respawn_button = Button.new()
+	respawn_button.text = "Возродиться"
+	respawn_button.position = Vector2(20,146)
+	respawn_button.size = Vector2(340,43)
+	respawn_button.pressed.connect(player.respawn)
+	death_panel.add_child(respawn_button)
+	death_overlay.hide()
+
+func show_death(reason: String) -> void:
+	death_title.text = "Ты погиб"
+	death_reason.text = reason
+	respawn_button.disabled = false
+	respawn_button.text = "Возродиться"
+	bar.hide()
+	vitals_panel.hide()
+	aim.hide()
+	cursor.hide()
+	item_name.hide()
+	death_overlay.show()
+	respawn_button.grab_focus()
+
+func show_respawn_loading() -> void:
+	death_title.text = "Возрождение"
+	death_reason.text = "Загрузка места появления…"
+	respawn_button.text = "Подожди"
+	respawn_button.disabled = true
+	death_overlay.show()
+
+func hide_death() -> void:
+	death_overlay.hide()

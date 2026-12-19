@@ -78,6 +78,7 @@ static func smelt(id: int) -> int:
 		16: return Items.COAL
 		17: return Items.IRON
 		18: return Items.COPPER
+		Items.FRUIT: return Items.ROASTED_FRUIT
 	return 0
 
 static func fuel_time(id: int) -> float:

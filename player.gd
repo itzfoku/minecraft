@@ -100,6 +100,16 @@ var mining_progress := 0.0
 var mining_cooldown := 0.0
 var mining_stage := -1
 var mining_swing := 0.0
+const Survival = preload("res://survival.gd")
+var vitals := Survival.new()
+var respawning := false
+var spawn_protected := false
+var water_crossed := false
+var eat_armed := false
+var eat_progress := 0.0
+var eat_slot := -1
+var eat_id := -1
+var leaf_harvests := 0
 
 # Звуки шагов и блоков
 var sfx_footsteps = AudioStreamPlayer.new()
@@ -163,6 +173,7 @@ func _ready() -> void:
 	hotbar[0] = {"id": 1, "count": 64}
 	hotbar[1] = {"id": 2, "count": 32}
 	hotbar[2] = {"id": 7, "count": 16}
+	inventory[26] = {"id": Items.FRUIT, "count": 6}
 	pack.name = "PackUI"
 	add_child(pack)
 	pack.setup(self)
@@ -195,6 +206,15 @@ func _ready() -> void:
 
 func finish_loading() -> void:
 	is_loading = false
+	if respawning:
+		respawning = false
+		pack.hide_death()
+		mouse_released = false
+		hand_pivot.show()
+		pack.show_pack(false,false)
+		pack.refresh_vitals()
+		_update_inventory_ui()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if has_node("LoadingUI"):
 		get_node("LoadingUI").queue_free()
 
@@ -454,6 +474,8 @@ func _update_inventory_ui() -> void:
 		equip_offset = 0.075
 
 func add_to_inventory(id: int) -> bool:
+	if vitals.dead or respawning:
+		return false
 	var stack := {"id": 1 if id == 0 else id, "count": 1}
 	_deposit(stack, [hotbar, inventory])
 	if stack.count > 0:
@@ -465,6 +487,9 @@ func _pickup_item(item_id: int) -> void:
 	add_to_inventory(item_id)
 
 func _toggle_inventory(bench := false, furnace := false) -> void:
+	if vitals.dead or respawning:
+		return
+	_cancel_eating()
 	_cancel_mining()
 	if is_inventory_open:
 		_deposit(held_item, [hotbar, inventory])
@@ -496,7 +521,9 @@ func _toggle_inventory(bench := false, furnace := false) -> void:
 func _input(event: InputEvent) -> void:
 	if event.is_action_released("break_block"):
 		_cancel_mining()
-	if is_loading:
+	if event.is_action_released("place_block"):
+		_cancel_eating()
+	if is_loading or vitals.dead:
 		return
 	var escape: bool = event is InputEventKey and event.pressed and not event.echo and (event.physical_keycode == KEY_ESCAPE or event.keycode == KEY_ESCAPE)
 	if escape:
@@ -512,7 +539,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if is_loading or is_inventory_open or settings_menu.open:
+	if is_loading or is_inventory_open or settings_menu.open or vitals.dead:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		sway = (sway + event.relative * 0.00045).clamp(Vector2(-0.028,-0.025), Vector2(0.028,0.025))
@@ -524,21 +551,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		mouse_released = false
 		return
 	if event.is_action_pressed("hotbar_previous"):
+		_cancel_eating()
 		_reset_mining_progress()
 		active_hotbar_slot = (active_hotbar_slot - 1 + 9) % 9
 		_update_inventory_ui()
 	elif event.is_action_pressed("hotbar_next"):
+		_cancel_eating()
 		_reset_mining_progress()
 		active_hotbar_slot = (active_hotbar_slot + 1) % 9
 		_update_inventory_ui()
 	elif event.is_action_pressed("break_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if not event.is_echo():
+			_cancel_eating()
 			mining_armed = true
-	elif event.is_action_pressed("place_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_place_target()
+	elif event.is_action_pressed("place_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not event.is_echo():
+		if _can_eat():
+			_cancel_mining()
+			eat_armed = true
+		else:
+			_place_target()
 	else:
 		for i in range(9):
 			if event.is_action_pressed("hotbar_" + str(i + 1)):
+				_cancel_eating()
 				_reset_mining_progress()
 				active_hotbar_slot = i
 				_update_inventory_ui()
@@ -610,6 +645,8 @@ func _mining_tick(delta: float, hit: Dictionary, pressed: bool) -> void:
 		mining_cooldown = 0.16
 
 func _break_mined_block(pos: Vector3i, id: int, item: Dictionary) -> bool:
+	if vitals.dead or respawning:
+		return false
 	if not world or not Mining.breakable(id) or pos.y < 0 or world.get_block_id(Vector3(pos)) != id:
 		return false
 	if id == Items.FURNACE and not world.empty_furnace(pos):
@@ -621,15 +658,13 @@ func _break_mined_block(pos: Vector3i, id: int, item: Dictionary) -> bool:
 		return false
 	var tool: int = item.id if item.count > 0 else 0
 	var drop_id := Mining.drop_id(id, tool)
+	if id in [6,15]:
+		leaf_harvests += 1
+		if leaf_harvests % 3 == 0:
+			drop_id = Items.FRUIT # Replace the leaf drop, preventing an infinite place/break food loop.
 	if drop_id >= 0:
-		var drop = preload("res://item_drop.gd").new()
-		drop.block_id = drop_id
-		if "mesh_library" in world:
-			drop.mesh_library = world.mesh_library
-		var root_node = get_tree().current_scene if get_tree().current_scene else get_parent()
-		root_node.add_child(drop)
-		drop.global_position = Vector3(pos) + Vector3(0.5, 0.5, 0.5)
-		drop.apply_central_impulse(Vector3(randf_range(-2, 2), 3, randf_range(-2, 2)))
+		_spawn_resource(pos,drop_id)
+	# Wear is applied only after the world confirms removal.
 	var wear := Mining.wear_cost(id, tool)
 	if wear > 0:
 		var left := Items.durability(item) - wear
@@ -644,7 +679,20 @@ func _break_mined_block(pos: Vector3i, id: int, item: Dictionary) -> bool:
 	_play_sfx(sfx_blocks, snd_stone if id in [2,13,16,17,18,Items.BRICKS,Items.FURNACE] else snd_grass)
 	return true
 
+func _spawn_resource(pos: Vector3i, drop_id: int) -> void:
+	var drop = preload("res://item_drop.gd").new()
+	drop.block_id = drop_id
+	if "mesh_library" in world:
+		drop.mesh_library = world.mesh_library
+	var root_node = get_tree().current_scene if get_tree().current_scene else get_parent()
+	root_node.add_child(drop)
+	drop.global_position = Vector3(pos) + Vector3(0.5, 0.5, 0.5)
+	drop.apply_central_impulse(Vector3(randf_range(-2, 2), 3, randf_range(-2, 2)))
+
 func _place_target() -> void:
+	if vitals.dead or respawning:
+		return
+	_cancel_eating()
 	_cancel_mining()
 	var hit_res = raycast_voxel(5.0)
 	if hit_res.hit:
@@ -835,6 +883,8 @@ func _move_vertical(distance: float) -> void:
 		return
 	for i in range(steps):
 		var next := global_position + Vector3.UP * dy
+		if world and world.get_block_id(next + Vector3.UP * 0.05) == 8:
+			water_crossed = true
 		var blocks := get_intersecting_blocks(next - Vector3(half_w, 0, half_w),
 			next + Vector3(half_w, current_height, half_w))
 		if blocks.is_empty():
@@ -855,13 +905,14 @@ func _move_vertical(distance: float) -> void:
 		return
 
 func _physics_process(delta: float) -> void:
-	if global_position.y < -5.0:
-		global_position = Vector3(0, 100, 0)
-		velocity = Vector3.ZERO
-		on_floor = false
+	if vitals.dead:
 		return
 	if is_loading:
 		velocity = Vector3.ZERO
+		return
+
+	if global_position.y < -5.0:
+		_hurt(vitals.health,"Падение за пределы мира")
 		return
 
 	# Opening a panel disables controls but never stops gravity or inertia.
@@ -878,12 +929,12 @@ func _physics_process(delta: float) -> void:
 		sprint_blocked = false
 	if not sprint_key:
 		sprint_blocked = false
-	var sprint_requested := forward and (sprint_key or is_sprint_active) and not sprint_blocked
+	var sprint_requested := forward and (sprint_key or is_sprint_active) and not sprint_blocked and vitals.hunger > Survival.SPRINT_MIN
 	if wants_sneak and not in_water:
 		is_sprint_active = false
 		sprint_requested = false
 
-	is_swimming = deep_water and (sprint_requested or (is_swimming and forward))
+	is_swimming = deep_water and vitals.hunger > Survival.SPRINT_MIN and (sprint_requested or (is_swimming and forward))
 	is_crawling = false
 	if is_swimming:
 		_set_pose(LOW_HEIGHT)
@@ -921,6 +972,7 @@ func _physics_process(delta: float) -> void:
 	horizontal = horizontal.lerp(target, blend)
 
 	var vertical_distance: float
+	var jumped := false
 	if in_water:
 		var target_y := WATER_SINK_SPEED
 		if is_swimming and forward:
@@ -938,6 +990,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		if wants_jump and was_grounded and jump_cooldown <= 0.0 and not is_crawling:
 			velocity.y = JUMP_VELOCITY
+			jumped = true
 			jump_cooldown = JUMP_REPEAT_DELAY
 			if movement_sprinting and forward:
 				horizontal += Vector2(direction.x, direction.z).normalized() * 1.6
@@ -949,6 +1002,7 @@ func _physics_process(delta: float) -> void:
 
 	velocity.x = horizontal.x
 	velocity.z = horizontal.y
+	water_crossed = false
 	_move_vertical(vertical_distance)
 	var hit_wall := move_aabb(Vector3(velocity.x * delta, 0.0, velocity.z * delta),
 		wants_sneak and not in_water and not is_crawling)
@@ -959,6 +1013,23 @@ func _physics_process(delta: float) -> void:
 
 	# Camera bob is driven by distance actually travelled, not attempted motion.
 	var moved := Vector2(global_position.x - start_pos.x, global_position.z - start_pos.z).length()
+	var fall_damage := vitals.fall_step(start_pos.y,global_position.y,was_grounded,on_floor,in_water or water_crossed or _water_at(0.05))
+	if spawn_protected:
+		if on_floor or in_water:
+			spawn_protected = false
+	elif fall_damage > 0.0:
+		_hurt(fall_damage,"Падение с высоты")
+		if vitals.dead:
+			return
+	var health_before := vitals.health
+	vitals.tick(delta,moved,movement_sprinting,jumped)
+	if vitals.health < health_before:
+		pack.flash_damage()
+	if vitals.dead:
+		pack.refresh_vitals()
+		_die("Голод")
+		return
+	pack.refresh_vitals()
 	var stepping := on_floor and moved > 0.0001 and not in_water
 	if stepping:
 		distance_walked += moved
@@ -979,7 +1050,7 @@ func _physics_process(delta: float) -> void:
 	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
 
 func _process(delta: float) -> void:
-	if is_loading:
+	if is_loading or vitals.dead:
 		return
 	if is_inventory_open:
 		if using_furnace:
@@ -990,6 +1061,7 @@ func _process(delta: float) -> void:
 				pack.refresh()
 		pack.animate(delta)
 		return
+	_eating_tick(delta,eat_armed and Input.is_action_pressed("place_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not mouse_released and not settings_menu.open)
 	sway = sway.lerp(Vector2.ZERO, 1.0 - exp(-9.0 * delta))
 	equip_offset = move_toward(equip_offset, 0, delta * 0.52)
 	if not swing_tween or not swing_tween.is_running():
@@ -1001,7 +1073,7 @@ func _process(delta: float) -> void:
 	# Обновление позиции черной рамки SelectionBox по воксельному рейкасту
 	if selection_box and selection_box.is_inside_tree():
 		var hit_res = raycast_voxel(5.0)
-		_mining_tick(delta, hit_res, mining_armed and Input.is_action_pressed("break_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not mouse_released and not settings_menu.open)
+		_mining_tick(delta, hit_res, mining_armed and not eat_armed and Input.is_action_pressed("break_block") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not mouse_released and not settings_menu.open)
 		if hit_res.hit:
 			var torch: bool = hit_res.id == 7
 			selection_box.scale = Vector3(0.16, 0.625, 0.16) if torch else Vector3.ONE
@@ -1084,3 +1156,97 @@ func get_targeted_block() -> Dictionary:
 			"normal": ray_cast.get_collision_normal()
 		}
 	return {}
+
+func _can_eat() -> bool:
+	if respawning or is_loading:
+		return false
+	var item: Dictionary = hotbar[active_hotbar_slot]
+	return not vitals.dead and vitals.hunger < Survival.MAX_HUNGER and item.count > 0 and Items.food_value(item.id) > 0.0
+
+func _cancel_eating() -> void:
+	if not eat_armed and eat_progress == 0.0:
+		return
+	eat_armed = false
+	eat_progress = 0.0
+	eat_slot = -1
+	eat_id = -1
+	if pack and pack.aim:
+		pack.show_eating(0.0)
+
+func _eating_tick(delta: float, pressed: bool) -> void:
+	if not pressed or not _can_eat() or is_inventory_open or vitals.dead:
+		_cancel_eating()
+		return
+	var item: Dictionary = hotbar[active_hotbar_slot]
+	if eat_slot != active_hotbar_slot or eat_id != item.id:
+		eat_slot = active_hotbar_slot
+		eat_id = item.id
+		eat_progress = 0.0
+		swing_hand()
+	eat_progress += minf(delta,0.1) / Survival.EAT_SECONDS
+	pack.show_eating(minf(eat_progress,1.0))
+	if eat_progress >= 1.0:
+		if vitals.eat(Items.food_value(item.id)):
+			item.count -= 1
+			if item.count <= 0:
+				hotbar[active_hotbar_slot] = _empty()
+			_update_inventory_ui()
+			pack.refresh_vitals()
+		_cancel_eating()
+
+func _hurt(amount: float, reason: String) -> void:
+	if vitals.damage(amount):
+		pack.flash_damage()
+		pack.refresh_vitals()
+		if vitals.dead:
+			_die(reason)
+
+func _die(reason: String) -> void:
+	_cancel_eating()
+	_cancel_mining()
+	velocity = Vector3.ZERO
+	is_sprint_active = false
+	movement_sprinting = false
+	mouse_released = true
+	if using_furnace and world:
+		world.save_furnaces()
+	is_inventory_open = false
+	using_bench = false
+	using_furnace = false
+	active_furnace = {}
+	hand_pivot.hide()
+	selection_box.hide()
+	pack.show_pack(false,false)
+	pack.show_death(reason)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func respawn() -> void:
+	if not vitals.dead or respawning:
+		return
+	vitals.reset()
+	velocity = Vector3.ZERO
+	on_floor = false
+	jump_cooldown = 0.0
+	is_swimming = false
+	is_crawling = false
+	sprint_blocked = false
+	last_w_press_time = -1000
+	_set_pose(STAND_HEIGHT)
+	head.rotation = Vector3.ZERO
+	head.position.y = STAND_HEAD_Y
+	rotation = Vector3.ZERO
+	spawn_protected = true
+	pack.hide_death()
+	pack.refresh_vitals()
+	if world and world.has_method("request_respawn"):
+		respawning = true
+		is_loading = true
+		pack.show_respawn_loading()
+		world.request_respawn()
+	else:
+		# Standalone test scenes have no chunk streamer.
+		global_position = Vector3(0.5, 11, 0.5)
+		mouse_released = false
+		hand_pivot.show()
+		pack.show_pack(false,false)
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

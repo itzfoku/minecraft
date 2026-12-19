@@ -9,7 +9,9 @@ const FURNACE := 25
 const BRICKS := 26
 const FIRST_TOOL := 27
 const LAST_TOOL := 46
-const LAST_ID := LAST_TOOL
+const FRUIT := 47
+const ROASTED_FRUIT := 48
+const LAST_ID := ROASTED_FRUIT
 const TOOL_NAMES := ["Кирка", "Топор", "Лопата", "Меч", "Мотыга"]
 const MATERIAL_NAMES := ["деревянный", "каменный", "железный", "медный"]
 const MATERIAL_COLORS := [Color("b68a54"), Color("8d9691"), Color("d2dbd7"), Color("d18a54")]
@@ -21,6 +23,12 @@ static func is_tool_item(id: int) -> bool:
 
 static func is_block(id: int) -> bool:
 	return id >= 0 and id <= 19 or id in [FURNACE, BRICKS]
+
+static func food_value(id: int) -> float:
+	match id:
+		FRUIT: return 2.5
+		ROASTED_FRUIT: return 5.0
+	return 0.0
 
 static func stack_limit(id: int) -> int:
 	return 1 if is_tool_item(id) else 64
@@ -49,6 +57,8 @@ static func name_of(id: int) -> String:
 		COPPER: return "Медный слиток"
 		FURNACE: return "Печь"
 		BRICKS: return "Каменные кирпичи"
+		FRUIT: return "Лесной плод"
+		ROASTED_FRUIT: return "Печёный плод"
 	if is_tool_item(id):
 		return "%s (%s)" % [TOOL_NAMES[tool_kind(id)], MATERIAL_NAMES[(id - FIRST_TOOL) / 5]]
 	return "?"
@@ -103,6 +113,14 @@ static func image_for(id: int) -> Image:
 					elif y in [3, 4] and x >= 5 and x <= 10:
 						c = Color("909590")
 				_dot(img, x, y, c.lightened(rng.randf_range(0.0, 0.12)))
+	elif id in [FRUIT, ROASTED_FRUIT]:
+		var skin := Color("a63f69") if id == FRUIT else Color("bd7238")
+		for y in range(5,14):
+			for x in range(3,13):
+				if Vector2((x-7.5)/4.7,(y-9.0)/4.6).length() <= 1.0:
+					_dot(img,x,y,skin.lightened(0.22 if x < 7 and y < 10 else 0.0).darkened(0.20 if y >= 12 else 0.0))
+		_line(img,Vector2i(8,5),Vector2i(9,2),Color("775330"))
+		_line(img,Vector2i(9,3),Vector2i(12,2),Color("78a45c") if id == FRUIT else Color("a38a50"),2)
 	elif is_tool_item(id):
 		var kind := tool_kind(id)
 		var c: Color = MATERIAL_COLORS[(id - FIRST_TOOL) / 5]

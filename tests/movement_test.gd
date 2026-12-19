@@ -45,6 +45,9 @@ func keys(pressed: Array = []) -> void:
 		Input.action_press(action)
 
 func reset(pos := Vector3(0.5, 11, 0.5)) -> void:
+	player.vitals.reset()
+	player.pack.hide_death()
+	player.spawn_protected = false
 	keys()
 	player.global_position = pos
 	player.velocity = Vector3.ZERO
